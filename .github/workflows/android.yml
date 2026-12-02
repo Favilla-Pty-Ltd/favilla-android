@@ -31,14 +31,22 @@ jobs:
       # One signing key for every debug build, so a new build installs over the
       # last one and the phone keeps its pairing. Kept in the Actions cache; if
       # the cache is ever lost the next build needs the old app uninstalled first.
-      - name: Debug signing key
+      - name: Debug signing key (kept in the cache)
+        id: keycache
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: favilla-debug-keystore-1
+          path: ~/favilla-keys
+          key: favilla-debug-keystore-2
+
+      - name: Make the debug signing key, the first time only
+        if: steps.keycache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/favilla-keys
+          keytool -genkeypair -keystore ~/favilla-keys/debug.keystore -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Favilla debug, O=Favilla"
 
       - name: Build the debug APK
-        run: ./gradlew --no-daemon :app:assembleDebug
+        run: FAVILLA_DEBUG_KEYSTORE=$HOME/favilla-keys/debug.keystore ./gradlew --no-daemon :app:assembleDebug
 
       - name: Name the APK
         run: |

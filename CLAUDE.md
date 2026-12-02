@@ -24,7 +24,7 @@
 - CI (`.github/workflows/android.yml`) on every push: `:protocol:test`, a debug APK (artifact `favilla-android-apk`, named with the run number), then the emulator in sample mode with screenshots printed into the log.
 - The build number is the run number. Bump `versionName` in `app/build.gradle.kts` only for user-visible releases.
 - Claude sessions have no Android SDK and cannot reach Maven, so only CI compiles `:app`. The `:protocol` sources and tests can be compiled and run in a session with the Kotlin compiler and JUnit that Gradle ships in `/opt/gradle/lib` (compile `protocol/src` with `kotlin-compiler-embeddable`, run with `org.junit.runner.JUnitCore`).
-- Debug builds are signed with one key kept in the Actions cache (`favilla-debug-keystore-1`), so a new build installs over the last and the phone keeps its pairing. If that cache is lost, the old app has to be uninstalled once. A release key is not set up yet (the owner's decision).
+- Debug builds are signed with one key kept in the Actions cache (`favilla-debug-keystore-2`, made by the workflow the first time), so a new build installs over the last and the phone keeps its pairing. If that cache is lost, the old app has to be uninstalled once. A release key is not set up yet (the owner's decision).
 - `scripts/sync_privileged.sh` fetches the published list of browsers allowed to speak for a web page; CI puts it in the APK's assets. It is not checked in.
 
 ## Seeing the UI

@@ -19,6 +19,16 @@ android {
         versionName = "0.1"
     }
 
+    // CI keeps one debug key (see the workflow) so a new build installs over the last.
+    System.getenv("FAVILLA_DEBUG_KEYSTORE")?.let { path ->
+        signingConfigs.getByName("debug") {
+            storeFile = file(path)
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         debug { }
         release { isMinifyEnabled = false }
