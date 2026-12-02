@@ -1,0 +1,239 @@
+// AppModel.kt - what the screens show and the jobs they start. One model for
+// the app; the KEY is asked through KeyClient, or not at all in a sample run.
+package io.favillakey.app
+
+import android.bluetooth.le.ScanCallback
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.PersistableBundle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.favillakey.protocol.Accounts
+import io.favillakey.protocol.AppChannel
+import io.favillakey.protocol.KeyChannel
+import io.favillakey.protocol.KeyFailure
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+enum class Screen { Home, Pair, Vault, Nostr, Settings }
+
+class FoundKey(val found: BleLink.Companion.Found?, val name: String, val rssi: Int) {
+    val address: String get() = found?.device?.address ?: name
+    val signal: String get() = if (rssi > -62) "Strong signal" else if (rssi > -78) "Good signal" else "Weak signal: bring the KEY closer"
+}
+
+class AppModel(private val ctx: Context) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    val demo: String? get() = Demo.mode
+
+    var screen by mutableStateOf(Screen.Home)
+    var paired by mutableStateOf(false)
+    var life by mutableStateOf(0)
+
+    // The Accounts page
+    var entries by mutableStateOf<List<AppChannel.ListEntry>>(emptyList())
+    var loaded by mutableStateOf(false)
+    var loading by mutableStateOf<String?>(null)        // "Reading the list from your KEY"
+    var error by mutableStateOf<String?>(null)
+    var needsPairing by mutableStateOf(false)
+    var dup by mutableStateOf<AppChannel.DupCount?>(null)
+    var asking by mutableStateOf<String?>(null)         // the KEY is waiting for the owner: what to do on it
+    var notice by mutableStateOf<String?>(null)
+    var filter by mutableStateOf(0)                     // 0 all, 1 needs attention, 2 has a code
+    var open by mutableStateOf<Accounts.Row?>(null)
+    var adding by mutableStateOf(false)
+    var made by mutableStateOf("")                      // a password the KEY made for the Add form; never stored
+    private var job: Job? = null
+
+    // The pairing page
+    val found = mutableStateListOf<FoundKey>()
+    var pairStep by mutableStateOf<String?>(null)
+    var pairCode by mutableStateOf<String?>(null)
+    var pairError by mutableStateOf<String?>(null)
+    var pairDone by mutableStateOf(false)
+    private var scan: ScanCallback? = null
+
+    /** Set by the activity: asks for the Bluetooth permission, then runs the block if it was given. */
+    var withBluetooth: ((() -> Unit) -> Unit) = { it() }
+
+    init {
+        Store.init(ctx)
+        if (demo != null) Demo.apply(this) else { paired = Store.isPaired; life = Store.lastLife }
+    }
+
+    val page: Accounts.Page get() = Accounts.page(entries)
+    val busy: Boolean get() = loading != null || asking != null
+
+    // ---- one job on the KEY at a time, with its outcome as a sentence
+
+    private fun run(what: String?, work: suspend (KeyChannel, AppChannel.Hello) -> Unit) {
+        if (job?.isActive == true) return
+        if (demo != null) { notice = "Sample data: no KEY is asked."; return }
+        withBluetooth {
+            job = scope.launch {
+                loading = what; error = null; notice = null; needsPairing = false
+                try {
+                    KeyClient.session(ctx) { ch, hello ->
+                        life = hello.life
+                        work(ch, hello)
+                    }
+                } catch (e: NotPaired) {
+                    error = e.text; needsPairing = true
+                } catch (e: KeyFailure) {
+                    error = e.text
+                } catch (e: Exception) {
+                    error = "Something went wrong talking to the KEY (${e.javaClass.simpleName})."
+                    KeyClient.log("failure: $e")
+                } finally {
+                    loading = null; asking = null
+                    paired = Store.isPaired; life = if (Store.lastLife != 0) Store.lastLife else life
+                }
+            }
+        }
+    }
+
+    private fun vaultOnly(hello: AppChannel.Hello) {
+        if (hello.life == 1) throw KeyFailure("Your KEY is locked. Enter the VAULT PIN on the KEY, then try again.")
+        if (!hello.isVault) throw KeyFailure("Your KEY is in ${AppChannel.lifeName(hello.life)}. Accounts need its VAULT side: restart the KEY and choose VAULT.")
+    }
+
+    fun findMyKey() = run("Looking for your KEY") { _, hello ->
+        notice = "Your KEY answered. It is in ${AppChannel.lifeName(hello.life)}" + (if (hello.drop.isNotEmpty()) ", firmware ${hello.drop}." else ".")
+    }
+
+    fun refresh() = run("Reading the list from your KEY") { ch, hello ->
+        vaultOnly(hello)
+        readList(ch)
+    }
+
+    private suspend fun readList(ch: KeyChannel) {
+        entries = ch.list { have, total -> loading = "Reading the list from your KEY ($have of $total)" }
+        loaded = true
+        dup = try { ch.dupCount() } catch (e: KeyFailure) { null }     // a KEY before 11hl has no tidy
+        open?.let { o -> open = Accounts.page(entries).let { p -> (p.logins + p.passkeyOnly).firstOrNull { it.site == o.site && it.user == o.user } } }
+    }
+
+    private suspend fun onKey(ch: KeyChannel, prompt: String, cmd: Int, body: ByteArray, ack: (Int) -> String): AppChannel.PwResult =
+        KeyClient.onKey(ch, cmd, body, ack) { loading = null; asking = prompt }
+
+    fun showOnKey(e: AppChannel.ListEntry) = run("Asking the KEY") { ch, hello ->
+        vaultOnly(hello)
+        val st = ch.ask(AppChannel.C_SHOW, e.id ?: throw KeyFailure("This entry has no id: the KEY needs newer firmware."))
+        if (st != 0x00) throw KeyFailure(AppChannel.pwStatusText(st))
+        notice = "Look at your KEY: it is showing this login."
+    }
+
+    fun copyCode(e: AppChannel.ListEntry) = run("Asking the KEY for the code") { ch, hello ->
+        vaultOnly(hello)
+        copy(ch.otp(e.site))
+        notice = "Code copied. It is cleared from the clipboard in 2 minutes."
+    }
+
+    fun delete(e: AppChannel.ListEntry) = run("Asking the KEY") { ch, hello ->
+        vaultOnly(hello)
+        val body = AppChannel.pwDeleteBody(listOf(e.id ?: throw KeyFailure("This entry has no id."))) ?: throw KeyFailure("This entry can't be deleted from here.")
+        onKey(ch, "Hold ENTER on the KEY to delete ${e.site}", AppChannel.C_PW_DELETE, body, AppChannel::pwStatusText)
+        open = null
+        notice = "Deleted from your KEY."
+        readList(ch)
+    }
+
+    fun makePassword() = run("The KEY is making a password") { ch, hello ->
+        vaultOnly(hello)
+        made = ch.genPw()
+    }
+
+    fun save(site: String, user: String, pass: String) {
+        val body = try { AppChannel.pwSaveBody(null, site.trim(), user.trim(), pass) } catch (e: AppChannel.PwFieldProblem) { error = e.text; return }
+        run("Asking the KEY") { ch, hello ->
+            vaultOnly(hello)
+            onKey(ch, "Hold ENTER on the KEY to save ${site.trim()}", AppChannel.C_PW_SAVE, body, AppChannel::pwStatusText)
+            adding = false; made = ""
+            notice = "Saved on your KEY."
+            readList(ch)
+        }
+    }
+
+    fun tidy() = run("Asking the KEY") { ch, hello ->
+        vaultOnly(hello)
+        val r = onKey(ch, "Hold ENTER on the KEY to tidy the extra copies", AppChannel.C_DUP_TIDY, ByteArray(0), AppChannel::dupTidyAck)
+        notice = if (r.deleted == 1) "1 extra copy removed." else "${r.deleted} extra copies removed."
+        readList(ch)
+    }
+
+    /** A copy that never leaves this phone and is cleared after 2 minutes. */
+    private fun copy(text: String) {
+        val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return
+        val clip = ClipData.newPlainText("Favilla", text)
+        clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+        cm.setPrimaryClip(clip)
+        scope.launch { delay(120_000); try { cm.clearPrimaryClip() } catch (e: Exception) { } }
+    }
+
+    // ---- pairing
+
+    fun openPairing() {
+        screen = Screen.Pair
+        pairStep = null; pairCode = null; pairError = null; pairDone = false
+        if (demo != null) return
+        withBluetooth { search() }
+    }
+
+    fun search() {
+        if (demo != null) return
+        stopSearch()
+        found.clear(); pairError = null
+        try {
+            scan = BleLink.startScan(ctx) { f ->
+                scope.launch {
+                    val i = found.indexOfFirst { it.address == f.device.address }
+                    val k = FoundKey(f, f.name, f.rssi)
+                    if (i < 0) found.add(k) else if (kotlin.math.abs(found[i].rssi - f.rssi) > 6) found[i] = k
+                }
+            }
+        } catch (e: KeyFailure) {
+            pairError = e.text
+        }
+    }
+
+    fun stopSearch() { BleLink.stopScan(ctx, scan); scan = null }
+
+    fun pairWith(k: FoundKey) {
+        val device = k.found?.device ?: return
+        stopSearch()
+        pairError = null; pairCode = null; pairStep = "Connecting to your KEY"
+        scope.launch {
+            try {
+                KeyClient.pair(ctx, device, onStep = { pairStep = it }, onCode = { pairCode = it })
+                paired = true; life = Store.lastLife; pairDone = true; pairStep = null; pairCode = null
+            } catch (e: KeyFailure) {
+                pairError = e.text; pairStep = null; pairCode = null
+            } catch (e: Exception) {
+                pairError = "Pairing stopped (${e.javaClass.simpleName}). Try again."; pairStep = null; pairCode = null
+                KeyClient.log("pairing failure: $e")
+            }
+        }
+    }
+
+    /** The owner's own tap: everything the app holds for the KEY goes. */
+    fun forgetPairing() {
+        Store.forgetPairing()
+        paired = false; life = 0; entries = emptyList(); loaded = false; dup = null; error = null; needsPairing = false
+        notice = "This phone's pairing is forgotten. The KEY still lists the phone until you use Forget phones on it."
+    }
+
+    fun go(s: Screen) {
+        error = null; notice = null
+        if (s != Screen.Pair) stopSearch()
+        screen = s
+        if (s == Screen.Vault && !loaded && paired && demo == null) refresh()
+    }
+}

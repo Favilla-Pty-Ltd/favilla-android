@@ -1,0 +1,290 @@
+// MainActivity.kt - the app's shape: it opens on a home page of modes (VAULT,
+// NOSTR, BITCOIN later). The owner picks the door; the KEY's mode marks where
+// the KEY is, it does not pick the screen. The twin of App/AppShape.swift.
+package io.favillakey.app
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Intent
+import android.credentials.CredentialManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import io.favillakey.app.provider.FavillaCredentialService
+
+class MainActivity : ComponentActivity() {
+    private lateinit var model: AppModel
+    private var afterPermission: (() -> Unit)? = null
+    private val askBluetooth = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
+        val next = afterPermission
+        afterPermission = null
+        if (got.values.all { it }) next?.invoke() else { model.error = BleLink.NOT_ALLOWED; model.pairError = BleLink.NOT_ALLOWED }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        Demo.mode = if (BuildConfig.DEBUG) intent.getStringExtra("demo") else null
+        if (Demo.mode?.startsWith("x-") == true) {
+            // A sample run of the sign-in sheet (it is not exported, so it is opened from here).
+            startActivity(Intent(this, io.favillakey.app.provider.SheetActivity::class.java).putExtra("demo", Demo.mode))
+            finish()
+            return
+        }
+        model = AppModel(applicationContext)
+        model.withBluetooth = { then ->
+            if (BleLink.allowed(this)) then() else {
+                afterPermission = then
+                askBluetooth.launch(arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT))
+            }
+        }
+        setContent {
+            FavillaTheme {
+                Box(Modifier.fillMaxSize().background(Brand.c.bg).safeDrawingPadding()) {
+                    when (model.screen) {
+                        Screen.Home -> HomeScreen(model)
+                        Screen.Pair -> PairScreen(model)
+                        Screen.Vault -> VaultScreen(model)
+                        Screen.Nostr -> NostrScreen(model)
+                        Screen.Settings -> SettingsScreen(model, providerOn = providerOn(), openProviderSettings = ::openProviderSettings)
+                    }
+                }
+                BackHandler(enabled = model.screen != Screen.Home || model.open != null || model.adding) {
+                    when {
+                        model.open != null -> model.open = null
+                        model.adding -> model.adding = false
+                        else -> model.go(Screen.Home)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (::model.isInitialized) model.stopSearch()
+    }
+
+    /** Whether the owner has turned Favilla on under the phone's Passwords, passkeys and accounts. */
+    private fun providerOn(): Boolean = try {
+        getSystemService(CredentialManager::class.java)?.isEnabledCredentialProviderService(ComponentName(this, FavillaCredentialService::class.java)) == true
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun openProviderSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_CREDENTIAL_PROVIDER, Uri.parse("package:$packageName")))
+        } catch (e: Exception) {
+            try { startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (e2: Exception) { }
+        }
+    }
+}
+
+// ---- Home
+
+@Composable
+fun TopBar(left: @Composable () -> Unit = { Spacer(Modifier.size(48.dp)) }, right: @Composable () -> Unit = { Spacer(Modifier.size(48.dp)) }, mark: Int = 24, word: Int = 16) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        left()
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Lockup(mark, word) }
+        right()
+    }
+}
+
+@Composable
+fun HomeScreen(m: AppModel) {
+    val c = Brand.c
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        TopBar(left = { RoundButton(label = "Settings", onClick = { m.go(Screen.Settings) }) { Icon(Glyph.Settings, c.brass) } })
+        Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.padding(top = 10.dp, bottom = 6.dp)) {
+                Text("Where to?", style = Brand.headline, color = c.ink)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    val known = m.paired && m.life in 1..4
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(if (known) c.brass else c.faint))
+                    Text(
+                        if (!m.paired) "Not paired with a KEY yet" else if (known) "Your KEY is in " + shortLife(m.life) else "Your KEY's mode isn't known yet",
+                        style = Brand.body, color = c.grey,
+                    )
+                }
+            }
+            val inVault = m.paired && (m.life == 1 || m.life == 2)
+            val inNostr = m.paired && m.life == 3
+            ModeCard(
+                R.drawable.mode_vault, "VAULT", if (inVault) "KEY IS HERE" else if (inNostr) "SWITCH THE KEY" else null, here = inVault,
+                text = "Passwords, passkeys and one-time codes. Sign in to sites and apps with a press on the KEY.",
+            ) { if (m.paired) m.go(Screen.Vault) else m.openPairing() }
+            ModeCard(
+                R.drawable.mode_nostr, "NOSTR", if (inNostr) "KEY IS HERE" else "NEXT ON ANDROID", here = inNostr,
+                text = "Notes, messages and secure chat, signed by the KEY. Sign for other Nostr apps too.",
+            ) { m.go(Screen.Nostr) }
+            ModeCard(R.drawable.mode_bitcoin, "BITCOIN", "LATER", here = false, later = true, text = "A wallet on the phone that the KEY signs for. Not built yet.") { }
+
+            SectionLabel("Your KEY", Modifier.padding(top = 10.dp))
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (m.paired) "Paired with this phone" else "Not paired yet", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+                        Text(
+                            if (!m.paired) "Pair once, with the KEY beside you" else if (m.life in 1..4) "In " + shortLife(m.life) else "Mode not known yet",
+                            style = Brand.small, color = if (m.paired) c.brass else c.grey,
+                        )
+                    }
+                    Box(Modifier.width(148.dp)) {
+                        if (m.paired) BrandButton(if (m.loading != null) "LOOKING" else "FIND MY KEY", filled = false, enabled = !m.busy) { m.findMyKey() }
+                        else BrandButton("PAIR") { m.openPairing() }
+                    }
+                }
+                Messages(m, Modifier.padding(top = 12.dp))
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+fun shortLife(l: Int): String = when (l) { 1 -> "VAULT mode, locked"; 2 -> "VAULT mode"; 3 -> "NOSTR mode"; else -> "another mode" }
+
+/** The outcome of the last job, as a sentence; with a way to pair again when that is what it needs. */
+@Composable
+fun Messages(m: AppModel, modifier: Modifier = Modifier) {
+    val c = Brand.c
+    val e = m.error
+    val n = m.notice
+    if (e == null && n == null) return
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (e != null) Text(e, style = Brand.small, color = c.danger)
+        if (e != null && m.needsPairing) BrandButton("PAIR AGAIN", filled = false) { m.openPairing() }
+        if (n != null) Text(n, style = Brand.small, color = c.grey)
+    }
+}
+
+@Composable
+fun ModeCard(icon: Int, title: String, tag: String?, here: Boolean, text: String, later: Boolean = false, onClick: () -> Unit) {
+    val c = Brand.c
+    val shape = RoundedCornerShape(18.dp)
+    val line = c.line
+    Row(
+        Modifier.fillMaxWidth().clip(shape)
+            .background(if (later) Color.Transparent else c.card)
+            .then(
+                if (later) Modifier.drawBehind {
+                    drawRoundRect(line, cornerRadius = CornerRadius(18.dp.toPx()), style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))))
+                } else Modifier.border(if (here) 1.5.dp else 1.dp, if (here) c.brass else c.line, shape)
+            )
+            .clickable(enabled = !later, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 22.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        Box(Modifier.size(50.dp), contentAlignment = Alignment.Center) {
+            androidx.compose.material3.Icon(painterResource(icon), contentDescription = null, tint = if (later) c.grey else c.ink, modifier = Modifier.fillMaxSize())
+        }
+        Column(Modifier.weight(1f).alpha(if (later) 0.75f else 1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = Brand.font(19, FontWeight.Bold, 2.2), color = if (later) c.grey else c.ink, modifier = Modifier.weight(1f))
+                if (tag != null) {
+                    if (here) Pill(tag, Tone.Brass) else Text(tag, style = Brand.font(11, FontWeight.SemiBold, 1.8), color = c.grey)
+                }
+            }
+            Text(text, style = Brand.body, color = c.grey, modifier = Modifier.padding(top = 8.dp))
+        }
+    }
+}
+
+// ---- NOSTR: not on Android yet
+
+@Composable
+fun NostrScreen(m: AppModel) {
+    val c = Brand.c
+    Column(Modifier.fillMaxSize()) {
+        TopBar(left = { RoundButton(label = "Home", onClick = { m.go(Screen.Home) }) { Icon(Glyph.Close, c.brass, 18.dp) } })
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("NOSTR comes next", style = Brand.headline, color = c.ink)
+            Text(
+                "The Nostr client is in the iPhone app and isn't built into the Android app yet. VAULT works here now: passwords, passkeys and one-time codes with your KEY.",
+                style = Brand.body, color = c.grey,
+            )
+            BrandButton("BACK TO HOME", filled = false) { m.go(Screen.Home) }
+        }
+    }
+}
+
+// ---- Settings
+
+@Composable
+fun SettingsScreen(m: AppModel, providerOn: Boolean, openProviderSettings: () -> Unit) {
+    val c = Brand.c
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        TopBar(right = {
+            Text("Done", style = Brand.font(15, FontWeight.SemiBold), color = c.brass,
+                modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50)).clickable { m.go(Screen.Home) }.padding(horizontal = 16.dp, vertical = 12.dp))
+        })
+        Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SectionLabel("Your KEY", Modifier.padding(top = 14.dp))
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Check the link to your KEY", style = Brand.font(17, FontWeight.SemiBold), color = c.ink, modifier = Modifier.weight(1f))
+                    Text(if (m.paired) "Paired" else "Not paired", style = Brand.small, color = if (m.paired) c.brass else c.grey)
+                }
+                Spacer(Modifier.height(14.dp))
+                if (m.paired) BrandButton(if (m.loading != null) "LOOKING" else "FIND MY KEY", filled = false, enabled = !m.busy) { m.findMyKey() }
+                else BrandButton("PAIR THE APP") { m.openPairing() }
+                Messages(m, Modifier.padding(top = 12.dp))
+                Text(
+                    "Passwords, passkeys, one-time codes and the account list go over the app's own locked channel. Other apps on this phone can't ask the KEY for anything.",
+                    style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 14.dp),
+                )
+                if (m.paired) Text("Forget the app's pairing", style = Brand.font(15), color = c.danger, modifier = Modifier.padding(top = 18.dp).clickable { m.forgetPairing() })
+            }
+            SectionLabel("Mode", Modifier.padding(top = 10.dp))
+            Card(padding = 0.dp) {
+                ListRow("Home", "Choose VAULT or NOSTR") { m.go(Screen.Home) }
+                Hairline()
+                ListRow("Go to VAULT", if (m.life == 3) "Your KEY is in NOSTR mode now" else "Accounts on your KEY") { if (m.paired) m.go(Screen.Vault) else m.openPairing() }
+            }
+            SectionLabel("Passwords and passkeys", Modifier.padding(top = 10.dp))
+            Card(padding = 0.dp) {
+                ListRow(
+                    if (providerOn) "Favilla is on for sign-ins" else "Turn on Favilla for sign-ins",
+                    "Phone Settings > Passwords, passkeys and accounts > Favilla KEY",
+                    onClick = openProviderSettings,
+                )
+            }
+            SectionLabel("Diagnostics", Modifier.padding(top = 10.dp))
+            Card {
+                Text("Bluetooth log", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+                val lines = synchronized(KeyClient.logLines) { KeyClient.logLines.toList().takeLast(14) }
+                Text(if (lines.isEmpty()) "Nothing yet. The log holds timings and statuses, never a password." else lines.joinToString("\n"),
+                    style = Brand.font(12), color = c.grey, modifier = Modifier.padding(top = 8.dp))
+            }
+            Text("Favilla for Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = Brand.small, color = c.faint, modifier = Modifier.padding(vertical = 18.dp))
+        }
+    }
+}

@@ -1,0 +1,386 @@
+// Screens.kt - the pairing page and the VAULT accounts page.
+// The twins of the pairing card in the iPhone app's App/LinkSettingsView.swift
+// and of App/AccountsView.swift (one account, one row; a login's page).
+package io.favillakey.app
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.favillakey.protocol.Accounts
+import io.favillakey.protocol.AppChannel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+// ---- Pairing
+
+@Composable
+fun PairScreen(m: AppModel) {
+    val c = Brand.c
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
+        SectionLabel("Your KEY", Modifier.padding(top = 28.dp, bottom = 12.dp))
+        Card {
+            val step = m.pairStep
+            val code = m.pairCode
+            when {
+                m.pairDone -> {
+                    Text("Paired with your KEY.", style = Brand.font(18, FontWeight.SemiBold), color = c.ink)
+                    Text("This phone and your KEY now share a locked channel. Nothing else on the phone can ask the KEY for anything.", style = Brand.body, color = c.grey, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
+                    BrandButton("OPEN VAULT") { m.go(Screen.Vault) }
+                    Spacer(Modifier.height(10.dp))
+                    BrandButton("HOME", filled = false) { m.go(Screen.Home) }
+                }
+                code != null -> {
+                    Text("Check the number", style = Brand.font(18, FontWeight.SemiBold), color = c.ink)
+                    Text("Your KEY shows a number under PAIR THE APP. If it is the same as this one, press ENTER on the KEY.", style = Brand.body, color = c.grey, modifier = Modifier.padding(top = 8.dp))
+                    Text(code, style = Brand.font(44, FontWeight.Bold, 3.0), color = c.ink, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 26.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Spinner(20.dp)
+                        Text("Waiting for ENTER on the KEY", style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
+                    }
+                    Text("A different number? Press BACK on the KEY: something else is trying to pair.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 14.dp))
+                }
+                step != null -> {
+                    Text("Pairing with your KEY", style = Brand.font(18, FontWeight.SemiBold), color = c.ink)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 14.dp)) {
+                        Spinner(20.dp)
+                        Text(step, style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
+                    }
+                    Text("If the phone asks to pair over Bluetooth, check its number against the one the KEY shows, then accept on both.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 14.dp))
+                }
+                else -> {
+                    Text(if (m.paired) "Pair this phone with your KEY again." else "Your KEY isn't paired with this phone.", style = Brand.font(18, FontWeight.SemiBold), color = c.ink)
+                    Text("On the KEY: Settings > Network > Pair a phone, then tap your KEY below. If the phone asks for a number, check it against the one the KEY shows.", style = Brand.body, color = c.grey, modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
+                    m.pairError?.let { Text(it, style = Brand.small, color = c.danger, modifier = Modifier.padding(bottom = 12.dp)) }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 10.dp)) {
+                        Spinner(20.dp)
+                        Text(if (m.found.isEmpty()) "Looking for KEYs nearby" else "Tap your KEY", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+                    }
+                    for (k in m.found) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, c.brass.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                                .clickable { m.pairWith(k) }.padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Icon(Glyph.Key, c.brass, 26.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(k.name, style = Brand.font(17, FontWeight.SemiBold), color = c.ink)
+                                Text(k.signal, style = Brand.small, color = c.grey)
+                            }
+                            Icon(Glyph.Chevron, c.grey, 18.dp)
+                        }
+                    }
+                    BrandButton("SEARCH AGAIN", filled = false) { m.withBluetooth { m.search() } }
+                    Spacer(Modifier.height(10.dp))
+                    BrandButton("CANCEL", filled = false) { m.go(Screen.Home) }
+                    if (m.paired) Text("Forget the app's pairing", style = Brand.font(15), color = c.danger, modifier = Modifier.padding(top = 22.dp, bottom = 6.dp).clickable { m.forgetPairing() })
+                }
+            }
+        }
+    }
+}
+
+// ---- VAULT: accounts
+
+@Composable
+fun VaultScreen(m: AppModel) {
+    val c = Brand.c
+    val open = m.open
+    if (open != null) { AccountPage(m, open); return }
+    if (m.adding) { AddPage(m); return }
+    val page = m.page
+    val logins = page.logins
+    val health = Accounts.VaultHealth(logins.mapNotNull { it.login })
+    val shown = logins.filter { r ->
+        when (m.filter) { 1 -> Accounts.needsAttention(r.login?.health); 2 -> r.login?.health?.hasCode == true; else -> true }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        TopBar(
+            left = { RoundButton(label = "Settings", onClick = { m.go(Screen.Settings) }) { Icon(Glyph.Settings, c.brass) } },
+            right = { RoundButton(label = "Add a login", onClick = { m.error = null; m.notice = null; m.made = ""; m.adding = true }) { Icon(Glyph.Plus, c.brass) } },
+        )
+        Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 4.dp)) {
+                StrengthRing(health.strongShare)
+                Column(Modifier.weight(1f)) {
+                    Text(if (!m.loaded) "Accounts" else "${health.strong} of ${health.total} strong", style = Brand.font(15, FontWeight.SemiBold), color = c.ink, maxLines = 1)
+                    Text(
+                        if (!m.loaded) "Not read from the KEY yet" else if (health.attention > 0) "${health.attention} need attention" else "Nothing needs attention",
+                        style = Brand.small, color = if (health.attention > 0) c.danger else c.grey, maxLines = 1,
+                    )
+                }
+                Row(
+                    Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50)).clickable(enabled = !m.busy) { m.refresh() }.padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (m.loading != null) Spinner(16.dp) else Icon(Glyph.Refresh, c.brass, 16.dp)
+                    Text("Refresh", style = Brand.font(14, FontWeight.SemiBold), color = c.grey)
+                }
+            }
+
+            m.loading?.let { Text(it, style = Brand.small, color = c.grey) }
+            m.asking?.let { AskingCard(it) }
+            Messages(m)
+            val d = m.dup
+            if (d != null && d.extras > 0 && m.asking == null) TidyCard(m, d)
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip("All", null, m.filter == 0) { m.filter = 0 }
+                FilterChip("Needs attention", health.attention.takeIf { it > 0 }, m.filter == 1) { m.filter = 1 }
+                FilterChip("Has a code", null, m.filter == 2) { m.filter = 2 }
+            }
+
+            if (shown.isNotEmpty()) Card(padding = 0.dp) {
+                for ((i, r) in shown.withIndex()) {
+                    if (i > 0) Hairline()
+                    AccountRow(r) { m.error = null; m.notice = null; m.open = r }
+                }
+            } else if (m.loaded) Text(if (m.filter == 0) "No logins on your KEY yet. Add one with the plus." else "None.", style = Brand.body, color = c.grey)
+
+            if (page.passkeyOnly.isNotEmpty() && m.filter == 0) {
+                SectionLabel("Passkeys only", color = c.grey, modifier = Modifier.padding(top = 4.dp))
+                Card(padding = 0.dp) {
+                    for ((i, r) in page.passkeyOnly.withIndex()) {
+                        if (i > 0) Hairline()
+                        AccountRow(r) { m.error = null; m.notice = null; m.open = r }
+                    }
+                }
+            }
+            Text(
+                "Health is scored on the KEY when a password is saved or imported. The list is read over the app's locked channel; no password leaves the KEY to be shown here.",
+                style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp, bottom = 28.dp),
+            )
+        }
+    }
+}
+
+/** The ring: the share of accounts that are strong. */
+@Composable
+fun StrengthRing(share: Double) {
+    val c = Brand.c
+    Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = 5.dp.toPx()
+            val inset = Offset(w / 2, w / 2)
+            val sz = Size(size.width - w, size.height - w)
+            drawArc(c.line, 0f, 360f, false, topLeft = inset, size = sz, style = Stroke(w))
+            drawArc(c.brassFill, -90f, (360 * share).toFloat(), false, topLeft = inset, size = sz, style = Stroke(w, cap = StrokeCap.Round))
+        }
+        Text("${Math.round(share * 100)}%", style = Brand.font(13, FontWeight.Bold), color = c.ink)
+    }
+}
+
+@Composable
+fun FilterChip(text: String, count: Int?, on: Boolean, onClick: () -> Unit) {
+    val c = Brand.c
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(if (on) c.brassFill else c.card).then(if (on) Modifier else Modifier.border(1.dp, c.line, RoundedCornerShape(50)))
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(text, style = Brand.font(14, FontWeight.SemiBold), color = if (on) c.onBrass else c.ink, maxLines = 1)
+        if (count != null) Text("$count", style = Brand.font(14, FontWeight.Bold), color = if (on) c.onBrass else c.danger)
+    }
+}
+
+@Composable
+fun AccountRow(r: Accounts.Row, onClick: () -> Unit) {
+    val c = Brand.c
+    val h = r.login?.health
+    val facts = ArrayList<String>()
+    if (r.user.isNotEmpty()) facts.add(r.user)
+    if (h?.hasCode == true) facts.add("2FA code linked")
+    val n = r.passkeys.size
+    if (n > 0) facts.add(if (r.login != null) "Password · $n passkey" + (if (n > 1) "s" else "") else "$n passkey" + (if (n > 1) "s" else ""))
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        SiteTile(r.site)
+        Column(Modifier.weight(1f)) {
+            Text(r.site, style = Brand.font(17, FontWeight.SemiBold), color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(facts.joinToString(" · "), style = Brand.small, color = c.grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        val verdict = Accounts.verdict(h)
+        when {
+            h == null -> { }
+            verdict == null -> Icon(Glyph.Check, c.good, 20.dp)
+            else -> Pill(verdict, if (h.breached) Tone.Bad else if (h.reused || h.strength == 1) Tone.Warn else Tone.Quiet)
+        }
+    }
+}
+
+/** The KEY is waiting for the owner: what to do on it. */
+@Composable
+fun AskingCard(text: String) {
+    val c = Brand.c
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.5.dp, c.brass, RoundedCornerShape(16.dp)).background(c.card).padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Spinner(24.dp)
+        Column {
+            SectionLabel("On your KEY")
+            Text(text, style = Brand.font(16, FontWeight.SemiBold), color = c.ink, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+/** Extra copies of the same login (same site, username and password): the KEY counts them and removes them on a held ENTER. */
+@Composable
+fun TidyCard(m: AppModel, d: AppChannel.DupCount) {
+    val c = Brand.c
+    Card {
+        Text(if (d.extras == 1) "1 extra copy of a login" else "${d.extras} extra copies of logins", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+        var t = "The same site, username and password, saved more than once. Your KEY compares them itself and keeps one of each."
+        if (d.choices > 0) t += " ${d.choices} with different passwords " + (if (d.choices == 1) "is" else "are") + " left alone."
+        Text(t, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 6.dp, bottom = 14.dp))
+        BrandButton("TIDY ON THE KEY", enabled = !m.busy) { m.tidy() }
+    }
+}
+
+// ---- One account's page
+
+fun dateText(unix: Long): String? =
+    if (unix <= 0) null else SimpleDateFormat("d MMM yyyy", Locale.forLanguageTag("en-AU")).format(Date(unix * 1000))
+
+@Composable
+fun AccountPage(m: AppModel, r: Accounts.Row) {
+    val c = Brand.c
+    val e = r.login
+    val h = e?.health
+    var sure by remember(r.site, r.user) { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+        Row(Modifier.padding(vertical = 14.dp)) {
+            Text("Close", style = Brand.font(15, FontWeight.SemiBold), color = c.brass,
+                modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50)).clickable { m.open = null }.padding(horizontal = 18.dp, vertical = 12.dp))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            SiteTile(r.site, 66.dp)
+            Column {
+                Text(r.site, style = Brand.font(24, FontWeight.Bold), color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (r.user.isNotEmpty()) Text(r.user, style = Brand.font(16), color = c.grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                e?.let { dateText(it.updated) }?.let { Text("Updated $it", style = Brand.small, color = c.faint) }
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        if (e != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Fact("Password", when (h?.strength) { 3 -> "Strong"; 2 -> "Fair"; 1 -> "Weak"; else -> "Not scored" }, h?.strength == 1, Modifier.weight(1f))
+                Fact("Breaches", if (h == null || !h.checked) "Not checked" else if (h.breached) "Seen in one" else "None found", h?.breached == true, Modifier.weight(1f))
+                Fact("Code", if (h?.hasCode == true) "Linked" else "None yet", false, Modifier.weight(1f))
+            }
+            if (h?.breached == true) {
+                Text("Seen in a breach", style = Brand.font(15, FontWeight.SemiBold), color = c.danger, modifier = Modifier.padding(top = 14.dp))
+                Text("This password appears in a known data breach. Change it on the site.", style = Brand.small, color = c.grey)
+            } else if (h?.reused == true) {
+                Text("Used on more than one site", style = Brand.font(15, FontWeight.SemiBold), color = c.brass, modifier = Modifier.padding(top = 14.dp))
+                Text("If one site leaks it, the others are open too. Change it on the site.", style = Brand.small, color = c.grey)
+            }
+        }
+        m.loading?.let { Text(it, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 14.dp)) }
+        m.asking?.let { Spacer(Modifier.height(14.dp)); AskingCard(it) }
+        Messages(m, Modifier.padding(top = 14.dp))
+
+        if (r.passkeys.isNotEmpty()) {
+            SectionLabel("Passkeys", color = c.grey, modifier = Modifier.padding(top = 22.dp, bottom = 10.dp))
+            Card(padding = 0.dp) {
+                for ((i, k) in r.passkeys.withIndex()) {
+                    if (i > 0) Hairline()
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Glyph.Key, c.brass, 22.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(k.user.ifEmpty { r.user.ifEmpty { "Passkey" } }, style = Brand.font(16), color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("On ${k.site} · id ending " + (k.credentialId?.takeLast(3)?.joinToString("") { "%02x".format(it.toInt() and 0xFF) } ?: "?"), style = Brand.small, color = c.grey)
+                        }
+                    }
+                }
+            }
+        }
+        val also = e?.websites
+        if (e != null && e.sited) {
+            SectionLabel("Websites", color = c.grey, modifier = Modifier.padding(top = 22.dp, bottom = 10.dp))
+            Card {
+                Text(e.site, style = Brand.font(16), color = c.ink)
+                if (also == null) Text("The KEY hasn't read this login's other websites since it was unlocked.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 6.dp))
+                else for (w in also) Text(w, style = Brand.font(16), color = c.ink, modifier = Modifier.padding(top = 8.dp))
+                Text("One login covers all of these. Adding and removing websites is in the iPhone app; it comes here next.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp))
+            }
+        }
+        if (e != null) {
+            SectionLabel("On the KEY", color = c.grey, modifier = Modifier.padding(top = 22.dp, bottom = 10.dp))
+            Card(padding = 0.dp) {
+                ListRow("Show this login on the KEY", "The KEY's screen shows the password") { m.showOnKey(e) }
+                if (h?.hasCode == true) { Hairline(); ListRow("Copy the one-time code", "Cleared from the clipboard in 2 minutes") { m.copyCode(e) } }
+                Hairline()
+                if (!sure) ListRow("Delete from the KEY", danger = true) { sure = true }
+                else ListRow("Tap again to delete, then hold ENTER on the KEY", "It can't be undone", danger = true) { sure = false; m.delete(e) }
+            }
+        } else {
+            Text("This account signs in with a passkey only. Passkeys are made and used from the site's own sign-in page.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 16.dp))
+        }
+        Spacer(Modifier.height(32.dp))
+    }
+}
+
+@Composable
+fun Fact(label: String, value: String, bad: Boolean, modifier: Modifier = Modifier) {
+    val c = Brand.c
+    Column(modifier.clip(RoundedCornerShape(12.dp)).background(c.card).padding(horizontal = 12.dp, vertical = 12.dp)) {
+        Text(label.uppercase(), style = Brand.font(10, FontWeight.SemiBold, 1.6), color = c.grey, maxLines = 1)
+        Text(value, style = Brand.font(15, FontWeight.SemiBold), color = if (bad) c.danger else c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+// ---- A new login, typed in the app and saved on the KEY
+
+@Composable
+fun AddPage(m: AppModel) {
+    val c = Brand.c
+    var site by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    if (m.made.isNotEmpty() && pass != m.made) { pass = m.made }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+        Row(Modifier.padding(vertical = 14.dp)) {
+            Text("Close", style = Brand.font(15, FontWeight.SemiBold), color = c.brass,
+                modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50)).clickable { m.adding = false; m.made = "" }.padding(horizontal = 18.dp, vertical = 12.dp))
+        }
+        Text("New login", style = Brand.headline, color = c.ink)
+        Text("Typed here, sent to your KEY over the locked channel, and saved when you hold ENTER on the KEY. The app keeps nothing.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 6.dp, bottom = 18.dp))
+        Card {
+            Field("Site", site, { site = it }, hint = "example.com")
+            Spacer(Modifier.height(14.dp))
+            Field("Username", user, { user = it }, hint = "you@example.com")
+            Spacer(Modifier.height(14.dp))
+            Field("Password", pass, { pass = it; m.made = "" }, hint = "Type one, or let the KEY make it", password = true)
+            Spacer(Modifier.height(12.dp))
+            BrandButton("MAKE ONE ON THE KEY", filled = false, enabled = !m.busy) { m.makePassword() }
+        }
+        m.loading?.let { Text(it, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 14.dp)) }
+        m.asking?.let { Spacer(Modifier.height(14.dp)); AskingCard(it) }
+        Messages(m, Modifier.padding(top = 14.dp))
+        Spacer(Modifier.height(16.dp))
+        BrandButton("SAVE ON THE KEY", enabled = !m.busy && site.isNotBlank() && pass.isNotEmpty()) { m.save(site, user, pass) }
+        Spacer(Modifier.height(32.dp))
+    }
+}

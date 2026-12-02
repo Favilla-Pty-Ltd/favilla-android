@@ -1,0 +1,39 @@
+#!/bin/bash
+# Screenshots of the sample runs on the emulator, printed into the build log as
+# small JPEGs between SHOT-BEGIN and SHOT-END (the artifact store isn't reachable
+# from every reader), and kept in shots/ for the artifact.
+# Run by .github/workflows/android.yml inside the emulator step.
+set -u
+APK=app/build/outputs/apk/debug/app-debug.apk
+PKG=io.favillakey.app
+mkdir -p shots
+adb install -r "$APK"
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
+
+shoot() {   # shoot <file name> <sample run>
+  adb shell am force-stop $PKG
+  adb shell am start -W -n $PKG/.MainActivity --es demo "$2" >/dev/null
+  sleep 4
+  adb exec-out screencap -p > "shots/$1.png"
+}
+
+adb shell cmd uimode night yes
+for m in unpaired home-vault home-nostr pair pair-code vault vault-tidy vault-sheet vault-add vault-asking nostr settings x-signin x-waiting x-passkey x-create x-save x-save-change x-failed; do
+  shoot "$m" "$m"
+done
+adb shell cmd uimode night no
+for m in home-vault pair vault vault-sheet x-waiting; do
+  shoot "light-$m" "$m"
+done
+adb shell cmd uimode night yes
+
+# Anything the app logged or crashed with during the runs.
+adb logcat -d -s AndroidRuntime:E | tail -60 || true
+
+ls -la shots
+for f in shots/*.png; do
+  convert "$f" -resize 540x -quality 70 "${f%.png}.jpg"
+  echo "SHOT-BEGIN $(basename "${f%.png}")"; base64 -w 0 "${f%.png}.jpg" | fold -w 2000; echo; echo "SHOT-END"
+done

@@ -1,0 +1,56 @@
+// Demo.kt - sample data with no KEY, for the screenshots CI prints and for
+// looking at a screen without a KEY on the desk. Debug builds only:
+//   adb shell am start -n io.favillakey.app/.MainActivity --es demo vault
+// The same sample accounts as the iPhone app's Demo (Shared/KeyLink.swift).
+package io.favillakey.app
+
+import io.favillakey.protocol.Accounts
+import io.favillakey.protocol.AppChannel
+
+object Demo {
+    /** The sample run's name, or null in a real run. */
+    var mode: String? = null
+
+    private fun entry(n: Int, site: String, user: String, raw: Int, updated: Long = 1796169600, also: List<String>? = emptyList()) =
+        AppChannel.ListEntry(false, site, user, health = AppChannel.Health(raw), id = ByteArray(8) { n.toByte() }, updated = updated, dated = true, websites = also, sited = true)
+    private fun passkey(site: String, user: String, cred: Int, handle: Int) =
+        AppChannel.ListEntry(true, site, user, credentialId = ByteArray(34) { cred.toByte() }, userHandle = ByteArray(16) { handle.toByte() })
+
+    val accounts = listOf(
+        entry(1, "example-bank.com", "you@example.com", 0x62),
+        entry(2, "mail.example.com", "you@example.com", 0x52),
+        entry(3, "shop.example.net", "you", 0x41),
+        entry(4, "code.example.org", "you", 0xC7),
+        entry(5, "news.example.com", "reader", 0x4F),
+        entry(6, "cloud.example.io", "you@example.com", 0x47, also = listOf("login.example.io", "example-cloud.net")),
+        // Two passkeys of one account beside its password, and an account that is a passkey only.
+        passkey("cloud.example.io", "you@example.com", 0xA1, 1),
+        passkey("cloud.example.io", "", 0xB2, 1),
+        passkey("forum.example.org", "you", 0xC3, 2),
+    )
+
+    fun apply(m: AppModel) {
+        val name = mode ?: return
+        m.paired = !name.startsWith("unpaired") && !name.startsWith("pair")
+        m.life = if (name.contains("nostr")) 3 else if (m.paired) 2 else 0
+        m.entries = accounts
+        m.loaded = true
+        when {
+            name.startsWith("home") || name.startsWith("unpaired") -> m.screen = Screen.Home
+            name.startsWith("pair") -> {
+                m.screen = Screen.Pair
+                if (name == "pair-code") { m.pairStep = "Asking the KEY to pair with this app"; m.pairCode = "465 988" }
+                else { m.found.add(FoundKey(null, "Favilla KEY 9EF1", -52)); m.found.add(FoundKey(null, "Favilla KEY 27C0", -84)) }
+            }
+            name.startsWith("vault") -> {
+                m.screen = Screen.Vault
+                if (name == "vault-sheet") m.open = Accounts.page(accounts).logins.first { it.site == "cloud.example.io" }
+                if (name == "vault-tidy") m.dup = AppChannel.DupCount(4, 1, 0)
+                if (name == "vault-add") m.adding = true
+                if (name == "vault-asking") m.asking = "Hold ENTER on the KEY to save example.com"
+            }
+            name.startsWith("nostr") -> m.screen = Screen.Nostr
+            name.startsWith("settings") -> m.screen = Screen.Settings
+        }
+    }
+}

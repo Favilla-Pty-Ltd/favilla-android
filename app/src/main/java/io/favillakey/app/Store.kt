@@ -1,0 +1,125 @@
+// Store.kt - the little the app keeps: the pairing (the channel key and client
+// id, sealed by a key in the Android Keystore that never leaves this phone), the
+// request counter, which KEY has proved it holds that pairing, and the KEY's
+// last mode. No password is ever kept here.
+// The twin of Credentials, KeyTrust, PairIdentity and KeyLife in the iPhone app.
+package io.favillakey.app
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import io.favillakey.protocol.CounterStore
+import io.favillakey.protocol.Credentials
+import io.favillakey.protocol.hex
+import io.favillakey.protocol.unhex
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+object Store : CounterStore {
+    private const val ALIAS = "favilla.channel.wrap"
+    private lateinit var prefs: SharedPreferences
+    private val lock = Any()
+
+    fun init(ctx: Context) {
+        if (!::prefs.isInitialized) prefs = ctx.applicationContext.getSharedPreferences("favilla", Context.MODE_PRIVATE)
+    }
+
+    // ---- the pairing
+
+    private fun wrapKey(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        g.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return g.generateKey()
+    }
+
+    fun credentials(): Credentials? {
+        val s = prefs.getString("creds", null) ?: return null
+        return try {
+            val d = Base64.decode(s, Base64.NO_WRAP)
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, wrapKey(), GCMParameterSpec(128, d, 0, 12))
+            Credentials.unpack(c.doFinal(d, 12, d.size - 12))
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    val isPaired: Boolean get() = prefs.contains("creds")
+
+    /** Keep a new pairing. Its counter starts afresh: the next request uses 1. */
+    fun save(creds: Credentials): Boolean = try {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, wrapKey())
+        val sealed = c.iv + c.doFinal(creds.packed())
+        synchronized(lock) {
+            prefs.edit().putString("creds", Base64.encodeToString(sealed, Base64.NO_WRAP)).putLong("ctr", 0).remove("pairId").commit()
+        }
+    } catch (e: Exception) {
+        false
+    }
+
+    /** Everything the app holds for the KEY goes. Only on the owner's tap, or when the KEY this phone trusts says the pairing is gone. */
+    fun forgetPairing() {
+        synchronized(lock) { prefs.edit().remove("creds").remove("ctr").remove("trusted").remove("pairId").remove("life").commit() }
+    }
+
+    // ---- the counter: strictly rising, written before it is used
+
+    override fun next(): Long = synchronized(lock) {
+        val n = prefs.getLong("ctr", 0) + 1
+        prefs.edit().putLong("ctr", n).commit()
+        n
+    }
+
+    override fun raiseAbove(floor: Long) {
+        synchronized(lock) { if (prefs.getLong("ctr", 0) <= floor) prefs.edit().putLong("ctr", floor).commit() }
+    }
+
+    // ---- which KEY is this phone's: only one whose answer has passed the MAC
+
+    var trustedAddress: String?
+        get() = prefs.getString("trusted", null)
+        set(v) { prefs.edit().putString("trusted", v).apply() }
+
+    // ---- the KEY's pair id (HELLO): when it changes, the KEY was wiped and set up again
+
+    /** Note the pair id a HELLO carried. True when it differs from the one on record. */
+    fun pairIdChanged(id: ByteArray?): Boolean {
+        if (id == null) return false
+        val old = prefs.getString("pairId", null)
+        if (old == null) { prefs.edit().putString("pairId", id.hex()).apply(); return false }
+        return !old.unhex().contentEquals(id)
+    }
+
+    // ---- the KEY's mode, last heard
+
+    var lastLife: Int
+        get() = prefs.getInt("life", 0)
+        set(v) { prefs.edit().putInt("life", v).apply() }
+
+    // ---- a pairing run has the KEY to itself
+
+    var pairingUntil: Long
+        get() = prefs.getLong("pairingUntil", 0)
+        set(v) { prefs.edit().putLong("pairingUntil", v).apply() }
+    val pairingActive: Boolean get() = pairingUntil > System.currentTimeMillis()
+
+    // ---- the last login Favilla filled, by site family and time only (never the password)
+
+    fun noteFill(family: String) { prefs.edit().putString("lastFill", family).putLong("lastFillAt", System.currentTimeMillis()).apply() }
+    fun filledWithin(family: String, ms: Long): Boolean =
+        prefs.getString("lastFill", null) == family && System.currentTimeMillis() - prefs.getLong("lastFillAt", 0) < ms
+}

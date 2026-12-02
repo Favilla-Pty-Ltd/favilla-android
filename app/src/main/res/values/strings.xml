@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Favilla</string>
+    <string name="provider_label">Favilla KEY</string>
+    <string name="provider_summary">Passwords and passkeys kept on your Favilla KEY</string>
+</resources>
