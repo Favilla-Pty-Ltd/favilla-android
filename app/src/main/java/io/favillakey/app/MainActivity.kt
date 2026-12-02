@@ -154,7 +154,7 @@ fun HomeScreen(m: AppModel) {
                     Column(Modifier.weight(1f)) {
                         Text(if (m.paired) "Paired with this phone" else "Not paired yet", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
                         Text(
-                            if (!m.paired) "Pair once, with the KEY beside you" else if (m.life in 1..4) "In " + shortLife(m.life) else "Mode not known yet",
+                            if (!m.paired) "Have your KEY beside you" else if (m.life in 1..4) "In " + shortLife(m.life) else "Mode not known yet",
                             style = Brand.small, color = if (m.paired) c.brass else c.grey,
                         )
                     }
