@@ -53,6 +53,13 @@ class AppModel(private val ctx: Context) {
     var made by mutableStateOf("")                      // a password the KEY made for the Add form; never stored
     private var job: Job? = null
 
+    // The Nostr client's route
+    var route by mutableStateOf("wifi")
+    var wifiHost by mutableStateOf("")
+    var onRouteChanged: () -> Unit = {}
+    fun chooseRoute(r: String) { if (r == route) return; Store.nostrRoute = r; route = r; onRouteChanged() }
+    fun changeWifi(h: String) { wifiHost = h; Store.wifiHost = h }
+
     // The pairing page
     val found = mutableStateListOf<FoundKey>()
     var pairStep by mutableStateOf<String?>(null)
@@ -66,6 +73,7 @@ class AppModel(private val ctx: Context) {
 
     init {
         Store.init(ctx)
+        route = Store.nostrRoute; wifiHost = Store.wifiHost
         if (demo != null) Demo.apply(this) else { paired = Store.isPaired; life = Store.lastLife }
     }
 

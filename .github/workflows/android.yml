@@ -28,6 +28,9 @@ jobs:
       - name: The list of trusted browsers
         run: bash scripts/sync_privileged.sh || echo "::warning::could not fetch the trusted-browser list; passkeys from a browser will be refused in this build"
 
+      - name: The Nostr client (the KEY's PWA and the bridge, from the iPhone app's repo)
+        run: bash scripts/sync_nostr.sh
+
       # One signing key for every debug build, so a new build installs over the
       # last one and the phone keeps its pairing. Kept in the Actions cache; if
       # the cache is ever lost the next build needs the old app uninstalled first.

@@ -7,3 +7,7 @@ local.properties
 captures/
 *.apk
 *.keystore
+app/src/main/assets/nostr/
+app/src/main/assets/privileged-apps.json
+shots/
+out/

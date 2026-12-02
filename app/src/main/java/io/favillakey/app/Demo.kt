@@ -33,6 +33,7 @@ object Demo {
         val name = mode ?: return
         m.paired = !name.startsWith("unpaired") && !name.startsWith("pair")
         m.life = if (name.contains("nostr")) 3 else if (m.paired) 2 else 0
+        if (name.startsWith("settings-nostr")) m.route = "bluetooth"
         m.entries = accounts
         m.loaded = true
         when {

@@ -65,7 +65,7 @@ object Store : CounterStore {
         c.init(Cipher.ENCRYPT_MODE, wrapKey())
         val sealed = c.iv + c.doFinal(creds.packed())
         synchronized(lock) {
-            prefs.edit().putString("creds", Base64.encodeToString(sealed, Base64.NO_WRAP)).putLong("ctr", 0).remove("pairId").commit()
+            prefs.edit().putString("creds", Base64.encodeToString(sealed, Base64.NO_WRAP)).putLong("ctr", 0).remove("pairId").putBoolean("clientReset", true).commit()
         }
     } catch (e: Exception) {
         false
@@ -73,7 +73,7 @@ object Store : CounterStore {
 
     /** Everything the app holds for the KEY goes. Only on the owner's tap, or when the KEY this phone trusts says the pairing is gone. */
     fun forgetPairing() {
-        synchronized(lock) { prefs.edit().remove("creds").remove("ctr").remove("trusted").remove("pairId").remove("life").commit() }
+        synchronized(lock) { prefs.edit().remove("creds").remove("ctr").remove("trusted").remove("pairId").remove("life").putBoolean("clientReset", true).commit() }
     }
 
     // ---- the counter: strictly rising, written before it is used
@@ -122,4 +122,21 @@ object Store : CounterStore {
     fun noteFill(family: String) { prefs.edit().putString("lastFill", family).putLong("lastFillAt", System.currentTimeMillis()).apply() }
     fun filledWithin(family: String, ms: Long): Boolean =
         prefs.getString("lastFill", null) == family && System.currentTimeMillis() - prefs.getLong("lastFillAt", 0) < ms
+
+    // ---- the Nostr client: how this phone reaches the KEY for it
+
+    /** "bluetooth" (the KEY's NOSTR Bluetooth mode, over the paired app channel) or "wifi". */
+    var nostrRoute: String
+        get() = prefs.getString("nostrRoute", null) ?: "wifi"
+        set(v) { prefs.edit().putString("nostrRoute", v).apply() }
+
+    /** The KEY's address on the local network, for the Wi-Fi route. */
+    var wifiHost: String
+        get() = prefs.getString("wifiHost", null) ?: ""
+        set(v) { prefs.edit().putString("wifiHost", v.trim()).apply() }
+
+    /** After an app pairing the client enrols afresh with this KEY: its device pairing is cleared before its next load. */
+    var clientReset: Boolean
+        get() = prefs.getBoolean("clientReset", false)
+        set(v) { prefs.edit().putBoolean("clientReset", v).apply() }
 }

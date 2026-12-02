@@ -37,11 +37,26 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import android.view.ViewGroup
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import kotlinx.coroutines.launch
 import io.favillakey.app.provider.FavillaCredentialService
 
 class MainActivity : ComponentActivity() {
     private lateinit var model: AppModel
     private var afterPermission: (() -> Unit)? = null
+    private lateinit var client: NostrClient
+    private var pageColour by mutableStateOf<Color?>(null)
+    private var fileAnswer: ValueCallback<Array<Uri>>? = null
+    private val chooseFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        fileAnswer?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
+        fileAnswer = null
+    }
     private val askBluetooth = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
         val next = afterPermission
         afterPermission = null
@@ -65,14 +80,27 @@ class MainActivity : ComponentActivity() {
                 askBluetooth.launch(arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT))
             }
         }
+        client = NostrClient(this)
+        client.onPageColour = { pageColour = Color(it) }
+        client.onOpenSettings = { model.go(Screen.Settings) }
+        client.onOpenModes = { model.go(Screen.Home) }
+        client.onChooseFile = { cb, intent ->
+            fileAnswer?.onReceiveValue(null)
+            fileAnswer = cb
+            try { chooseFile.launch(intent) } catch (e: Exception) { fileAnswer = null; cb.onReceiveValue(null) }
+        }
+        model.onRouteChanged = {
+            model.scope.launch { NostrLink.close(); client.reload(); client.pushRoute() }
+        }
         setContent {
             FavillaTheme {
-                Box(Modifier.fillMaxSize().background(Brand.c.bg).safeDrawingPadding()) {
+                val strip = if (model.screen == Screen.Nostr) pageColour ?: Brand.c.bg else Brand.c.bg
+                Box(Modifier.fillMaxSize().background(strip).safeDrawingPadding()) {
                     when (model.screen) {
                         Screen.Home -> HomeScreen(model)
                         Screen.Pair -> PairScreen(model)
                         Screen.Vault -> VaultScreen(model)
-                        Screen.Nostr -> NostrScreen(model)
+                        Screen.Nostr -> NostrScreen(model, client)
                         Screen.Settings -> SettingsScreen(model, providerOn = providerOn(), openProviderSettings = ::openProviderSettings)
                     }
                 }
@@ -89,7 +117,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (::model.isInitialized) model.stopSearch()
+        if (::model.isInitialized) {
+            model.stopSearch()
+            // Out of sight: the client's Bluetooth link is let go; its next call dials again.
+            model.scope.launch { NostrLink.close() }
+        }
+    }
+
+    override fun onDestroy() {
+        if (::client.isInitialized) client.destroy()
+        super.onDestroy()
     }
 
     /** Whether the owner has turned Favilla on under the phone's Passwords, passkeys and accounts. */
@@ -143,7 +180,7 @@ fun HomeScreen(m: AppModel) {
                 text = "Passwords, passkeys and one-time codes. Sign in to sites and apps with a press on the KEY.",
             ) { if (m.paired) m.go(Screen.Vault) else m.openPairing() }
             ModeCard(
-                R.drawable.mode_nostr, "NOSTR", if (inNostr) "KEY IS HERE" else "NEXT ON ANDROID", here = inNostr,
+                R.drawable.mode_nostr, "NOSTR", if (inNostr) "KEY IS HERE" else if (inVault) "SWITCH THE KEY" else null, here = inNostr,
                 text = "Notes, messages and secure chat, signed by the KEY. Sign for other Nostr apps too.",
             ) { m.go(Screen.Nostr) }
             ModeCard(R.drawable.mode_bitcoin, "BITCOIN", "LATER", here = false, later = true, text = "A wallet on the phone that the KEY signs for. Not built yet.") { }
@@ -218,22 +255,28 @@ fun ModeCard(icon: Int, title: String, tag: String?, here: Boolean, text: String
     }
 }
 
-// ---- NOSTR: not on Android yet
+// ---- NOSTR: the KEY's own client in a web view
 
 @Composable
-fun NostrScreen(m: AppModel) {
+fun NostrScreen(m: AppModel, client: NostrClient) {
     val c = Brand.c
-    Column(Modifier.fillMaxSize()) {
-        TopBar(left = { RoundButton(label = "Home", onClick = { m.go(Screen.Home) }) { Icon(Glyph.Close, c.brass, 18.dp) } })
-        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("NOSTR comes next", style = Brand.headline, color = c.ink)
-            Text(
-                "The Nostr client is in the iPhone app and isn't built into the Android app yet. VAULT works here now: passwords, passkeys and one-time codes with your KEY.",
-                style = Brand.body, color = c.grey,
-            )
-            BrandButton("BACK TO HOME", filled = false) { m.go(Screen.Home) }
+    val wv = if (m.demo == "nostr-off") null else client.start()
+    if (wv == null) {
+        Column(Modifier.fillMaxSize().background(c.bg)) {
+            TopBar(left = { RoundButton(label = "Home", onClick = { m.go(Screen.Home) }) { Icon(Glyph.Close, c.brass, 18.dp) } })
+            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("The Nostr client can't start", style = Brand.headline, color = c.ink)
+                Text(client.problem ?: "It isn't available in this run.", style = Brand.body, color = c.grey)
+                BrandButton("BACK TO HOME", filled = false) { m.go(Screen.Home) }
+            }
         }
+        return
     }
+    AndroidView(
+        factory = { (wv.parent as? ViewGroup)?.removeView(wv); wv },
+        update = { client.pushRoute() },
+        modifier = Modifier.fillMaxSize(),
+    )
 }
 
 // ---- Settings
@@ -267,7 +310,28 @@ fun SettingsScreen(m: AppModel, providerOn: Boolean, openProviderSettings: () ->
             Card(padding = 0.dp) {
                 ListRow("Home", "Choose VAULT or NOSTR") { m.go(Screen.Home) }
                 Hairline()
+                ListRow("Go to NOSTR", if (m.life == 1 || m.life == 2) "Your KEY is in VAULT mode now" else "Notes, messages and secure chat") { m.go(Screen.Nostr) }
+                Hairline()
                 ListRow("Go to VAULT", if (m.life == 3) "Your KEY is in NOSTR mode now" else "Accounts on your KEY") { if (m.paired) m.go(Screen.Vault) else m.openPairing() }
+            }
+            SectionLabel("Nostr client", Modifier.padding(top = 10.dp))
+            Card {
+                Text("How this phone reaches the KEY", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+                Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip("Bluetooth", null, m.route == "bluetooth") { m.chooseRoute("bluetooth") }
+                    FilterChip("Wi-Fi", null, m.route == "wifi") { m.chooseRoute("wifi") }
+                }
+                Text(
+                    if (m.route == "bluetooth") "The KEY in its NOSTR Bluetooth mode (on the KEY: Settings > Network > Change mode > Bluetooth), over the app's locked channel. The app must be paired."
+                    else "The KEY in its NOSTR mode on the same Wi-Fi as this phone. Connect in the client, or enter the KEY's address here.",
+                    style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp),
+                )
+                if (m.route == "wifi") {
+                    Spacer(Modifier.height(12.dp))
+                    Field("KEY address", m.wifiHost, { m.changeWifi(it) }, hint = "192.168.1.20")
+                } else {
+                    Text("Link: " + NostrLink.state, style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 8.dp))
+                }
             }
             SectionLabel("Passwords and passkeys", Modifier.padding(top = 10.dp))
             Card(padding = 0.dp) {

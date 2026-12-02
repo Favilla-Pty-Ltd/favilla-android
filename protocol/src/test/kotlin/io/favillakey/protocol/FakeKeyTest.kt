@@ -21,6 +21,8 @@ class FakeKey(private val perNotify: Int = 3) : KeyWire {
     var life = 2
     val saved = ArrayList<String>()
     val shown = ArrayList<String>()
+    var apiBody = ByteArray(0)
+    val apiPaths = ArrayList<String>()
     private val reasm = AppChannel.Reassembler(AppChannel.MSG_MAX_API)
     private val keyPair = P256.generate()
     private val clientId = "c1c2c3c4c5c6c7c8".unhex()
@@ -94,6 +96,11 @@ class FakeKey(private val perNotify: Int = 3) : KeyWire {
             AppChannel.C_GEN_PW -> answer(0xC1, ctr, bytesOf(0) + t("Made-On-The-KEY-0001"), c)
             AppChannel.C_DUP_COUNT -> answer(0xC5, ctr, bytesOf(0, 2, 0, 1, 0, 0, 0), c)
             AppChannel.C_OTP -> answer(0xB7, ctr, bytesOf(0, 6) + "654321".toByteArray(), c)
+            AppChannel.C_API -> {
+                val n = body.u8(1) or (body.u8(2) shl 8)
+                apiPaths.add(String(body.copyOfRange(3, 3 + n)))
+                answer(0xB8, ctr, bytesOf(200, 0, 0x01, apiBody.size and 0xFF, apiBody.size shr 8) + apiBody, c)
+            }
             AppChannel.C_FIND -> answer(0xC2, ctr, bytesOf(4, 0), c)       // not in VAULT mode
             else -> answer(0xBF, ctr, bytesOf(0x07), c)
         }

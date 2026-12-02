@@ -20,7 +20,7 @@ shoot() {   # shoot <file name> <sample run>
 }
 
 adb shell cmd uimode night yes
-for m in unpaired home-vault home-nostr pair pair-code vault vault-tidy vault-sheet vault-add vault-asking nostr settings x-signin x-waiting x-passkey x-create x-save x-save-change x-failed; do
+for m in unpaired home-vault home-nostr pair pair-code vault vault-tidy vault-sheet vault-add vault-asking settings settings-nostr x-signin x-waiting x-passkey x-create x-save x-save-change x-failed; do
   shoot "$m" "$m"
 done
 adb shell cmd uimode night no
@@ -28,6 +28,14 @@ for m in home-vault pair vault vault-sheet x-waiting; do
   shoot "light-$m" "$m"
 done
 adb shell cmd uimode night yes
+
+# The Nostr client itself: the real page in the web view, given time to start.
+adb shell am force-stop $PKG
+adb logcat -c
+adb shell am start -W -n $PKG/.MainActivity --es demo nostr >/dev/null
+sleep 25
+adb exec-out screencap -p > shots/nostr.png
+adb logcat -d | grep -i -E "chromium|FavillaClient" | grep -v -i "gpu\|vulkan\|egl" | tail -40 || true
 
 # Anything the app logged or crashed with during the runs.
 adb logcat -d -s AndroidRuntime:E | tail -60 || true

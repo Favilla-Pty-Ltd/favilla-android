@@ -24,7 +24,8 @@ class PwFailed(val reason: Int) : KeyFailure(AppChannel.pwFailedText(reason))
 
 object KeyClient {
     const val NEVER_PAIRED = "This phone isn't paired with your KEY yet. Open the Favilla app and pair it."
-    private val one = Mutex()
+    /** One link to the KEY at a time, for the whole app (the Nostr client's link takes it per call). */
+    internal val one = Mutex()
 
     /** The app's Bluetooth log: the last lines, for the Diagnostics card and for bench reports. No secrets are ever logged. */
     val logLines = ArrayDeque<String>()
@@ -38,6 +39,7 @@ object KeyClient {
         val creds = Store.credentials() ?: throw NotPaired(NEVER_PAIRED)
         val address = Store.trustedAddress ?: throw NotPaired(NEVER_PAIRED)
         one.withLock {
+            NostrLink.dropLocked()       // the Nostr client's link steps aside; it comes back with its next call
             val link = BleLink(ctx.applicationContext, ::log)
             try {
                 link.open(BleLink.trustedDevice(ctx, address), bond = false)
@@ -90,6 +92,7 @@ object KeyClient {
     suspend fun pair(ctx: Context, device: BluetoothDevice, onStep: (String) -> Unit, onCode: (String) -> Unit) = withContext(Dispatchers.IO) {
         Store.init(ctx)
         one.withLock {
+            NostrLink.dropLocked()
             Store.pairingUntil = System.currentTimeMillis() + 240_000    // at most this long, so a run that died cannot block the app
             val link = BleLink(ctx.applicationContext, ::log)
             try {
