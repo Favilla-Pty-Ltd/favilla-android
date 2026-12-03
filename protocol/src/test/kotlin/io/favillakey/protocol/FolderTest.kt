@@ -52,6 +52,30 @@ class FolderTest {
         assertArrayEquals(a1, done.answers[0]); assertArrayEquals(a2, done.answers[1])
     }
 
+    @Test fun wayInWhileLocked() {
+        val scalar = ByteArray(32) { 0x44 }
+        val pub = "045b36890dacbd7c9a96bb74a1ee28b3d2d75b72e09a20ef25cf8e6fd8a9f0350d0e14bed8d4682a34d83538bdff5b96e89a6666ec0db5745d02fa1210072df75a".unhex()
+        val inbox = SealedFolder.makeInbox(key, scalar, pub, ByteArray(12) { (0x60 + it).toByte() })!!
+        assertEquals("606162636465666768696a6b49eda687c87311428d86f52abf752aaa3d4518cb0e065938f7b985cfa06090eb255ab978f48157b8651538f565e81635", inbox.sealedKey.hex())
+        assertArrayEquals(scalar, SealedFolder.inboxScalar(inbox, key))
+        assertNull(SealedFolder.inboxScalar(inbox, ByteArray(32) { (it + 1).toByte() }))
+        val file = P256.privateKey(ByteArray(32) { 0x33 }) to "0451a7580833898ea1b183cbd7350a4099078c6ef1c1e18e970cd7683035f25e7d0110522712b0b5a7cff081685486984a94e6831edac46e7360fa9d834a7a81a1".unhex()
+        val (prefix, k) = SealedFolder.dropStart(pub, file)!!
+        assertEquals("46564431" + "0451a7580833898ea1b183cbd7350a4099078c6ef1c1e18e970cd7683035f25e7d0110522712b0b5a7cff081685486984a94e6831edac46e7360fa9d834a7a81a1", prefix.hex())
+        assertEquals("2b471a9ff212f5cb9db32ed1d982bcd2ba9d5419cc32e6fb6dc6d112baa1910b", k.hex())
+        assertArrayEquals(k, SealedFolder.dropKey(prefix, scalar, pub))
+        assertNull(SealedFolder.dropKey(prefix.copyOf().also { it[3] = '2'.code.toByte() }, scalar, pub))
+        val three = ByteArray(150_000) { ((it * 7) % 256).toByte() }
+        val drop = java.io.ByteArrayOutputStream()
+        assertEquals(150_000L, SealedFolder.dropStream(java.io.ByteArrayInputStream(three), drop, pub, "Mail attachment.pdf", 150_000, added))
+        assertNull(SealedFolder.openData(drop.toByteArray().copyOfRange(69, drop.size()), key))
+        val adopted = java.io.ByteArrayOutputStream()
+        SealedFolder.adoptDrop(java.io.ByteArrayInputStream(drop.toByteArray()), adopted, scalar, pub, key)
+        val (meta, back) = SealedFolder.openData(adopted.toByteArray(), key)!!
+        assertEquals(SealedFolder.Meta("Mail attachment.pdf", 150_000, added), meta); assertArrayEquals(three, back)
+        try { SealedFolder.adoptDrop(java.io.ByteArrayInputStream(drop.toByteArray()), java.io.ByteArrayOutputStream(), ByteArray(32) { 0x33 }, pub, key); org.junit.Assert.fail() } catch (e: SealedFolder.Problem) { }
+    }
+
     @Test fun byQr() {
         val challenge2 = ByteArray(32) { (0x40 + it).toByte() }
         val answer2 = "d1729ecc1e1bc55dc31130f79abe7eba71cb641ee4aba22091e687135baf5aef".unhex()

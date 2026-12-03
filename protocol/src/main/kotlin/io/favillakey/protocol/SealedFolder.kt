@@ -290,4 +290,77 @@ object SealedFolder {
     } catch (e: Problem) {
         null
     }
+
+    // ---- the way in while the folder is locked (3 Dec 2026)
+    //
+    // A file sent to the app from another app is sealed the moment it arrives, with no
+    // KEY at hand. The folder has a P-256 key of its own: the public half kept plain, the
+    // private half only sealed under the folder key. An arriving file is sealed to the
+    // public half (a "drop") and joins the folder at its next open:
+    //   drop = [ "FVD1" ][ a key made for this file, 65 ] then a sealed file, under
+    //   HKDF(the shared x, salt: that key || the folder's public key, "FAVILLA-FOLDER-DROP-v1")
+    //   in the folder key's place.
+
+    /** pub: 65 bytes, plain. sealedKey: nonce 12, the sealed scalar 32, tag 16. */
+    class Inbox(val pub: ByteArray, val sealedKey: ByteArray)
+
+    val DROP_MAGIC = "FVD1".toByteArray()
+    const val DROP_PREFIX = 4 + 65
+
+    /** A new way in for this folder. `scalar`, `pub` and `nonce` are for the tests only. */
+    fun makeInbox(folderKey: ByteArray, scalar: ByteArray, pub: ByteArray, nonce: ByteArray = random(12)): Inbox? {
+        val box = gcm(Cipher.ENCRYPT_MODE, derive(folderKey, pub, "FAVILLA-FOLDER-INBOX-v1"), nonce, pub, scalar) ?: return null
+        return Inbox(pub, nonce + box)
+    }
+
+    /** The private half (its 32-byte scalar), with the folder open. */
+    fun inboxScalar(inbox: Inbox, folderKey: ByteArray): ByteArray? {
+        if (inbox.sealedKey.size != 60) return null
+        return gcm(Cipher.DECRYPT_MODE, derive(folderKey, inbox.pub, "FAVILLA-FOLDER-INBOX-v1"), inbox.sealedKey.copyOfRange(0, 12), inbox.pub, inbox.sealedKey.copyOfRange(12, 60))
+    }
+
+    private fun dropSecret(mine: java.security.PrivateKey, theirs: ByteArray, fileKey: ByteArray, folderPub: ByteArray): ByteArray? = try {
+        derive(P256.shared(mine, P256.publicKey(theirs)), fileKey + folderPub, "FAVILLA-FOLDER-DROP-v1")
+    } catch (e: Exception) {
+        null
+    }
+
+    /** For a file arriving now: the drop's first 69 bytes and the key to seal it under. `pair` is for the tests only. */
+    fun dropStart(folderPub: ByteArray, pair: Pair<java.security.PrivateKey, ByteArray> = P256.generate()): Pair<ByteArray, ByteArray>? {
+        if (folderPub.size != 65) return null
+        val k = dropSecret(pair.first, folderPub, pair.second, folderPub) ?: return null
+        return (DROP_MAGIC + pair.second) to k
+    }
+
+    /** With the folder open: the key a drop was sealed under. */
+    fun dropKey(prefix: ByteArray, inboxScalar: ByteArray, folderPub: ByteArray): ByteArray? {
+        if (prefix.size != DROP_PREFIX || !prefix.copyOfRange(0, 4).contentEquals(DROP_MAGIC)) return null
+        val theirs = prefix.copyOfRange(4, DROP_PREFIX)
+        return dropSecret(P256.privateKey(inboxScalar), theirs, theirs, folderPub)
+    }
+
+    /** Seal an arriving stream as a drop: only the folder's public key is needed. */
+    fun dropStream(input: InputStream, output: OutputStream, folderPub: ByteArray, name: String, size: Long, added: Long): Long {
+        val (prefix, k) = dropStart(folderPub) ?: throw Problem("The folder's way in is damaged.")
+        output.write(prefix)
+        return sealStream(input, output, k, newFileId(), name, size, added)
+    }
+
+    /** With the folder open: a drop becomes a file of the folder, chunk by chunk. */
+    fun adoptDrop(input: InputStream, output: OutputStream, inboxScalar: ByteArray, folderPub: ByteArray, folderKey: ByteArray) {
+        val dk = dropKey(input.readUpTo(DROP_PREFIX), inboxScalar, folderPub) ?: throw Problem("This file was not sealed for this folder.")
+        val (fileId, meta) = readHeader(input.readUpTo(HEADER_SIZE), dk) ?: throw Problem("This file was not sealed for this folder.")
+        output.write(header(folderKey, fileId, meta) ?: throw Problem("The file's name could not be sealed."))
+        val oldKey = fileKey(dk, fileId)
+        val newKey = fileKey(folderKey, fileId)
+        var index = 0L
+        while (true) {
+            val part = input.readUpTo(CHUNK_SIZE + TAG_SIZE)
+            val last = part.size < CHUNK_SIZE + TAG_SIZE
+            val plain = openChunk(part, oldKey, fileId, index, last) ?: throw Problem("The file is damaged or was cut short.")
+            output.write(sealChunk(plain, newKey, fileId, index, last) ?: throw Problem("A part of the file could not be sealed."))
+            if (last) return
+            index += 1
+        }
+    }
 }
