@@ -90,6 +90,66 @@ object SealedFolder {
     fun newChallenge(): ByteArray = random(32)
     fun newFileId(): ByteArray = random(16)
 
+    // ---- by QR code (the owner, 3 Dec 2026: the folder opens over Bluetooth or by QR)
+    //
+    // The phone shows  FVFOLDER1:<hex of [n][challenge 32 x n][phone key 65]>
+    // the KEY scans it, asks for ENTER, and shows
+    //                  FVFOLDERA1:<hex of [KEY key 65][nonce 12][sealed answers 32 x n][tag 16]>
+    // Both keys are P-256 points made for this one exchange. The answers are sealed with
+    // AES-256-GCM under HKDF-SHA256(the shared x, salt: phone key || KEY key,
+    // "FAVILLA-FOLDER-QR-v1"), the whole request authenticated.
+
+    const val QR_ASK_PREFIX = "FVFOLDER1:"
+    const val QR_ANSWER_PREFIX = "FVFOLDERA1:"
+
+    /** key: this exchange's private key, kept only while the code is on the screen. */
+    class QrAsk(val key: java.security.PrivateKey, val request: ByteArray) {
+        val text: String get() = QR_ASK_PREFIX + request.hex().uppercase()
+    }
+
+    private fun unhexOrNull(s: String): ByteArray? =
+        if (s.length % 2 != 0 || s.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' }) null else s.unhex()
+
+    /** The code the phone shows. `pair` (private key, its 65-byte point) is for the tests only. */
+    fun qrAsk(challenges: List<ByteArray>, pair: Pair<java.security.PrivateKey, ByteArray> = P256.generate()): QrAsk? {
+        val body = openBody(challenges) ?: return null
+        return QrAsk(pair.first, body + pair.second)
+    }
+
+    /** The answers in the code the KEY shows; null when it is not an answer to this request. */
+    fun qrOpen(text: String, ask: QrAsk): List<ByteArray>? {
+        val t = text.trim()
+        if (!t.uppercase().startsWith(QR_ANSWER_PREFIX)) return null
+        val b = unhexOrNull(t.substring(QR_ANSWER_PREFIX.length)) ?: return null
+        val n = ask.request[0].toInt() and 0xFF
+        if (b.size != 65 + 12 + 32 * n + TAG_SIZE) return null
+        val keyKey = b.copyOfRange(0, 65)
+        val appKey = ask.request.copyOfRange(ask.request.size - 65, ask.request.size)
+        val shared = try { P256.shared(ask.key, P256.publicKey(keyKey)) } catch (e: Exception) { return null }
+        val k = derive(shared, appKey + keyKey, "FAVILLA-FOLDER-QR-v1")
+        val plain = gcm(Cipher.DECRYPT_MODE, k, b.copyOfRange(65, 77), ask.request, b.copyOfRange(77, b.size)) ?: return null
+        if (plain.size != 32 * n) return null
+        return List(n) { plain.copyOfRange(32 * it, 32 * it + 32) }
+    }
+
+    /** What the KEY does with a scanned request (here for the tests and the sample run). */
+    fun qrAnswer(askText: String, pair: Pair<java.security.PrivateKey, ByteArray> = P256.generate(), nonce: ByteArray = random(12), answer: (ByteArray) -> ByteArray): String? {
+        val t = askText.trim()
+        if (!t.uppercase().startsWith(QR_ASK_PREFIX)) return null
+        val req = unhexOrNull(t.substring(QR_ASK_PREFIX.length)) ?: return null
+        if (req.isEmpty()) return null
+        val n = req[0].toInt() and 0xFF
+        if (n !in 1..2 || req.size != 1 + 32 * n + 65) return null
+        val appKey = req.copyOfRange(req.size - 65, req.size)
+        val shared = try { P256.shared(pair.first, P256.publicKey(appKey)) } catch (e: Exception) { return null }
+        val k = derive(shared, appKey + pair.second, "FAVILLA-FOLDER-QR-v1")
+        var plain = ByteArray(0)
+        for (i in 0 until n) plain += answer(req.copyOfRange(1 + 32 * i, 33 + 32 * i))
+        if (plain.size != 32 * n) return null
+        val box = gcm(Cipher.ENCRYPT_MODE, k, nonce, req, plain) ?: return null
+        return QR_ANSWER_PREFIX + (pair.second + nonce + box).hex().uppercase()
+    }
+
     // ---- the folder key, wrapped
 
     /** wrap: nonce 12, the sealed key 32, tag 16. */

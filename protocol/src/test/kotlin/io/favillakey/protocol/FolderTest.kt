@@ -42,6 +42,27 @@ class FolderTest {
         assertNull(SealedFolder.parseResult(bytesOf(0, 0))); assertNull(SealedFolder.parseResult(bytesOf(9)))
     }
 
+    @Test fun byQr() {
+        val challenge2 = ByteArray(32) { (0x40 + it).toByte() }
+        val answer2 = "d1729ecc1e1bc55dc31130f79abe7eba71cb641ee4aba22091e687135baf5aef".unhex()
+        val app = P256.privateKey(ByteArray(32) { 0x11 }) to "040217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed194a7debcb97712d2dda3ca85aa8765a56f45fc758599652f2897c65306e5794".unhex()
+        val keySide = P256.privateKey(ByteArray(32) { 0x22 }) to "04d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf350185e895372df6221ea3a137557e473fddb6755f05bd507c3c533fce9c91285".unhex()
+        val askText = "FVFOLDER1:02A0A1A2A3A4A5A6A7A8A9AAABACADAEAFB0B1B2B3B4B5B6B7B8B9BABBBCBDBEBF404142434445464748494A4B4C4D4E4F505152535455565758595A5B5C5D5E5F040217E617F0B6443928278F96999E69A23A4F2C152BDF6D6CDF66E5B80282D4ED194A7DEBCB97712D2DDA3CA85AA8765A56F45FC758599652F2897C65306E5794"
+        val answerText = "FVFOLDERA1:04D65A93977CAA3D1B081852FF57A79E465F1660577304BAEAD505DD3A48589CF350185E895372DF6221EA3A137557E473FDDB6755F05BD507C3C533FCE9C91285505152535455565758595A5B3BD35271D7F231CC605DED80F83C0A00FF90EBC094906EAB8E3D0F7F3D546E7314BD9839A8BD93E1DA0B0243642E39BE954B4F04E8832CF173C179E2489145B4B2D639B213E735B19B5599DFDCA5945E"
+        val ask = SealedFolder.qrAsk(listOf(challenge, challenge2), app)!!
+        assertEquals(askText, ask.text)
+        val got = SealedFolder.qrOpen(answerText, ask)!!
+        assertArrayEquals(answer, got[0]); assertArrayEquals(answer2, got[1])
+        assertNotNull(SealedFolder.qrOpen("  " + answerText.lowercase() + "\n", ask))
+        val mac = { c: ByteArray -> Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }.doFinal("FAVILLA-FOLDER-ANSWER-v1\u0000".toByteArray() + c) }
+        assertEquals(answerText, SealedFolder.qrAnswer(askText, keySide, ByteArray(12) { (0x50 + it).toByte() }, mac))
+        assertNull(SealedFolder.qrOpen(answerText, SealedFolder.qrAsk(listOf(challenge, challenge2))!!))
+        assertNull(SealedFolder.qrOpen(answerText, SealedFolder.qrAsk(listOf(challenge2, challenge), app)!!))
+        val bent = answerText.toCharArray().also { it[200] = if (it[200] == '0') '1' else '0' }
+        assertNull(SealedFolder.qrOpen(String(bent), ask)); assertNull(SealedFolder.qrOpen(askText, ask)); assertNull(SealedFolder.qrOpen(answerText.dropLast(2), ask))
+        assertNull(SealedFolder.qrAnswer(answerText) { it }); assertNull(SealedFolder.qrAsk(emptyList()))
+    }
+
     @Test fun wrap() {
         val w = SealedFolder.seal(key, challenge, answer, ByteArray(12) { it.toByte() })!!
         assertEquals("000102030405060708090a0b7588dd0bcedf6074b51344856f13974b376a7d5957aab9be6591f8741ad1ecdd3206dc01403d85101adbdebb480c39d8", w.wrap.hex())
