@@ -1,0 +1,233 @@
+// SealedFolder.kt - the sealed folder's bytes: files kept encrypted in the app,
+// opened by a challenge to the KEY instead of a key the phone keeps (the
+// owner's rulings, 3 Dec 2026; firmware issue #111). The twin of
+// Shared/SealedFolder.swift in the iPhone app, with the same vectors, so a
+// file sealed by one app is a file the other reads.
+//
+// The folder key is kept only wrapped: AES-GCM under a key made from the KEY's
+// answer to a random challenge kept beside it. Each file is sealed under a key
+// made from the folder key and the file's id, in 64 KB chunks, with its name
+// sealed in the first 1 KB.
+//
+// The Android app has no folder pages yet (PARITY.md); this is the part that
+// needs no phone.
+package io.favillakey.protocol
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+object SealedFolder {
+    // ---- the KEY's bytes (numbers as proposed in issue #111)
+
+    const val C_OPEN = 0x5A       // [n][challenge 32 x n], n 1 or 2 -> 0xB1 [status]
+    const val C_RESULT = 0x5B     // none -> R_RESULT
+    const val R_RESULT = 0xC7     // encrypted: [state], and when done [n][answer 32 x n]
+
+    fun openBody(challenges: List<ByteArray>): ByteArray? {
+        if (challenges.size !in 1..2 || challenges.any { it.size != 32 }) return null
+        return challenges.fold(byteArrayOf(challenges.size.toByte())) { a, c -> a + c }
+    }
+
+    sealed class Outcome {
+        object Asking : Outcome()
+        class Done(val answers: List<ByteArray>) : Outcome()
+        object Refused : Outcome()
+        object TimedOut : Outcome()
+        object Nothing : Outcome()
+    }
+
+    /** null: not a whole FOLDER_RESULT. */
+    fun parseResult(b: ByteArray): Outcome? {
+        if (b.isEmpty()) return null
+        return when (b[0].toInt() and 0xFF) {
+            0x00 -> if (b.size == 1) Outcome.Asking else null
+            0x01 -> {
+                if (b.size < 2) return null
+                val n = b[1].toInt() and 0xFF
+                if (n !in 1..2 || b.size != 2 + 32 * n) return null
+                Outcome.Done(List(n) { b.copyOfRange(2 + 32 * it, 34 + 32 * it) })
+            }
+            0x02 -> if (b.size == 1) Outcome.Refused else null
+            0x03 -> if (b.size == 1) Outcome.TimedOut else null
+            0x04 -> if (b.size == 1) Outcome.Nothing else null
+            else -> null
+        }
+    }
+
+    fun openStatusText(st: Int): String = when (st) {
+        0x04 -> "The KEY is not in VAULT. Restart the KEY and choose VAULT, then open the folder again."
+        0x05 -> "Your KEY is locked. Enter the VAULT PIN on the KEY, then open the folder again."
+        0x06 -> "The KEY is still asking about something else. Answer that on the KEY, then try again."
+        0x07 -> "The KEY did not take the request. The sealed folder needs newer KEY firmware."
+        else -> "The KEY refused (status 0x%02X).".format(st)
+    }
+
+    // ---- the pieces
+
+    private fun hmac(key: ByteArray, data: ByteArray): ByteArray =
+        Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }.doFinal(data)
+
+    /** HKDF-SHA256 (RFC 5869), 32 bytes out. */
+    private fun derive(secret: ByteArray, salt: ByteArray, label: String): ByteArray =
+        hmac(hmac(salt, secret), label.toByteArray() + byteArrayOf(1))
+
+    private fun gcm(mode: Int, key: ByteArray, nonce: ByteArray, aad: ByteArray, data: ByteArray): ByteArray? = try {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+        c.updateAAD(aad)
+        c.doFinal(data)
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun random(n: Int) = ByteArray(n).also { java.security.SecureRandom().nextBytes(it) }
+    fun newChallenge(): ByteArray = random(32)
+    fun newFileId(): ByteArray = random(16)
+
+    // ---- the folder key, wrapped
+
+    /** wrap: nonce 12, the sealed key 32, tag 16. */
+    class Wrap(val challenge: ByteArray, val wrap: ByteArray)
+
+    /** The folder key under the KEY's answer to this challenge. `nonce` is for the tests only. */
+    fun seal(key: ByteArray, challenge: ByteArray, answer: ByteArray, nonce: ByteArray = random(12)): Wrap? {
+        if (key.size != 32 || challenge.size != 32 || answer.size != 32 || nonce.size != 12) return null
+        val box = gcm(Cipher.ENCRYPT_MODE, derive(answer, challenge, "FAVILLA-FOLDER-WRAP-v1"), nonce, challenge, key) ?: return null
+        return Wrap(challenge, nonce + box)
+    }
+
+    /** null when the answer does not open the wrap: another KEY, or this KEY set up again. */
+    fun open(w: Wrap, answer: ByteArray): ByteArray? {
+        if (w.challenge.size != 32 || answer.size != 32 || w.wrap.size != 60) return null
+        return gcm(Cipher.DECRYPT_MODE, derive(answer, w.challenge, "FAVILLA-FOLDER-WRAP-v1"), w.wrap.copyOfRange(0, 12), w.challenge, w.wrap.copyOfRange(12, 60))
+    }
+
+    // ---- one sealed file
+    //
+    // [ "FVF1" ][ file id 16 ][ meta length u16 BE ][ sealed meta ][ zeros to 1024 ]
+    // then chunks of up to 65536 bytes, each followed by its 16-byte tag. A chunk
+    // shorter than 65536 (it may be empty) is the last and says so in its nonce.
+    // sealed meta: nonce 12, [0x01][size u64 BE][added u32 BE][name length u16 BE][name], tag 16.
+
+    val MAGIC = "FVF1".toByteArray()
+    const val HEADER_SIZE = 1024
+    const val CHUNK_SIZE = 65536
+    const val TAG_SIZE = 16
+
+    data class Meta(val name: String, val size: Long, val added: Long)
+
+    class Problem(val text: String) : Exception(text)
+
+    /** A name that fits the header: at most 255 bytes, cut at a whole character. */
+    fun fitName(s: String): String {
+        var out = s.trim().replace("/", "-")
+        if (out.isEmpty()) out = "File"
+        while (out.toByteArray().size > 255) out = out.substring(0, out.offsetByCodePoints(out.length, -1))
+        return out
+    }
+
+    fun fileKey(folderKey: ByteArray, fileId: ByteArray): ByteArray = derive(folderKey, fileId, "FAVILLA-FOLDER-FILE-v1")
+    private fun metaKey(folderKey: ByteArray, fileId: ByteArray): ByteArray = derive(folderKey, fileId, "FAVILLA-FOLDER-META-v1")
+
+    private fun be(v: Long, n: Int) = ByteArray(n) { (v ushr (8 * (n - 1 - it))).toByte() }
+
+    /** The file's first 1024 bytes. `nonce` is for the tests only. */
+    fun header(key: ByteArray, fileId: ByteArray, meta: Meta, nonce: ByteArray = random(12)): ByteArray? {
+        if (fileId.size != 16 || nonce.size != 12) return null
+        val name = fitName(meta.name).toByteArray()
+        val plain = byteArrayOf(1) + be(meta.size, 8) + be(meta.added, 4) + be(name.size.toLong(), 2) + name
+        val aad = MAGIC + fileId
+        val box = nonce + (gcm(Cipher.ENCRYPT_MODE, metaKey(key, fileId), nonce, aad, plain) ?: return null)
+        val out = aad + be(box.size.toLong(), 2) + box
+        return if (out.size > HEADER_SIZE) null else out.copyOf(HEADER_SIZE)
+    }
+
+    /** null: not a sealed file, or not one this folder key opens. */
+    fun readHeader(h: ByteArray, key: ByteArray): Pair<ByteArray, Meta>? {
+        if (h.size < HEADER_SIZE || !h.copyOfRange(0, 4).contentEquals(MAGIC)) return null
+        val fileId = h.copyOfRange(4, 20)
+        val len = ((h[20].toInt() and 0xFF) shl 8) or (h[21].toInt() and 0xFF)
+        if (len < 12 + TAG_SIZE || 22 + len > HEADER_SIZE) return null
+        val p = gcm(Cipher.DECRYPT_MODE, metaKey(key, fileId), h.copyOfRange(22, 34), h.copyOfRange(0, 20), h.copyOfRange(34, 22 + len)) ?: return null
+        if (p.size < 15 || p[0].toInt() != 1) return null
+        var size = 0L
+        for (i in 1..8) size = (size shl 8) or (p[i].toLong() and 0xFF)
+        var added = 0L
+        for (i in 9..12) added = (added shl 8) or (p[i].toLong() and 0xFF)
+        val nameLen = ((p[13].toInt() and 0xFF) shl 8) or (p[14].toInt() and 0xFF)
+        if (p.size != 15 + nameLen) return null
+        return fileId to Meta(String(p, 15, nameLen, Charsets.UTF_8), size, added)
+    }
+
+    private fun chunkNonce(index: Long, last: Boolean) = ByteArray(7) + byteArrayOf(if (last) 1 else 0) + be(index, 4)
+
+    fun sealChunk(plain: ByteArray, fileKey: ByteArray, fileId: ByteArray, index: Long, last: Boolean): ByteArray? {
+        if (plain.size > CHUNK_SIZE || (!last && plain.size != CHUNK_SIZE)) return null
+        return gcm(Cipher.ENCRYPT_MODE, fileKey, chunkNonce(index, last), fileId, plain)
+    }
+
+    fun openChunk(sealed: ByteArray, fileKey: ByteArray, fileId: ByteArray, index: Long, last: Boolean): ByteArray? {
+        if (sealed.size < TAG_SIZE) return null
+        return gcm(Cipher.DECRYPT_MODE, fileKey, chunkNonce(index, last), fileId, sealed)
+    }
+
+    private fun InputStream.readUpTo(n: Int): ByteArray {
+        val buf = ByteArray(n)
+        var got = 0
+        while (got < n) {
+            val r = read(buf, got, n - got)
+            if (r < 0) break
+            got += r
+        }
+        return if (got == n) buf else buf.copyOf(got)
+    }
+
+    /** Seal a stream, chunk by chunk. `size` goes in the header; the plain bytes sealed are returned. */
+    fun sealStream(input: InputStream, output: OutputStream, key: ByteArray, fileId: ByteArray, name: String, size: Long, added: Long, metaNonce: ByteArray = random(12)): Long {
+        output.write(header(key, fileId, Meta(name, size, added), metaNonce) ?: throw Problem("The file's name could not be sealed."))
+        val fk = fileKey(key, fileId)
+        var index = 0L
+        var total = 0L
+        while (true) {
+            val part = input.readUpTo(CHUNK_SIZE)
+            val last = part.size < CHUNK_SIZE
+            output.write(sealChunk(part, fk, fileId, index, last) ?: throw Problem("A part of the file could not be sealed."))
+            total += part.size
+            if (last) return total
+            index += 1
+        }
+    }
+
+    /** Open a sealed stream into `output`. Throws when it is another folder's, damaged or cut short. */
+    fun openStream(input: InputStream, output: OutputStream, key: ByteArray): Meta {
+        val (fileId, meta) = readHeader(input.readUpTo(HEADER_SIZE), key) ?: throw Problem("This KEY's folder key does not open this file.")
+        val fk = fileKey(key, fileId)
+        var index = 0L
+        while (true) {
+            val part = input.readUpTo(CHUNK_SIZE + TAG_SIZE)
+            val last = part.size < CHUNK_SIZE + TAG_SIZE
+            output.write(openChunk(part, fk, fileId, index, last) ?: throw Problem("The file is damaged or was cut short."))
+            if (last) return meta
+            index += 1
+        }
+    }
+
+    fun sealData(plain: ByteArray, key: ByteArray, fileId: ByteArray, name: String, added: Long, metaNonce: ByteArray = random(12)): ByteArray? = try {
+        ByteArrayOutputStream().also { sealStream(ByteArrayInputStream(plain), it, key, fileId, name, plain.size.toLong(), added, metaNonce) }.toByteArray()
+    } catch (e: Problem) {
+        null
+    }
+
+    fun openData(sealed: ByteArray, key: ByteArray): Pair<Meta, ByteArray>? = try {
+        val out = ByteArrayOutputStream()
+        openStream(ByteArrayInputStream(sealed), out, key) to out.toByteArray()
+    } catch (e: Problem) {
+        null
+    }
+}
