@@ -42,6 +42,16 @@ class FolderTest {
         assertNull(SealedFolder.parseResult(bytesOf(0, 0))); assertNull(SealedFolder.parseResult(bytesOf(9)))
     }
 
+    @Test fun theKeysVectors() {
+        val a1 = "063986177fd00c81e5877c15d1e29f8bc8b777dc3f0d8876fc10862b007a6d91".unhex(); val a2 = "d1729ecc1e1bc55dc31130f79abe7eba71cb641ee4aba22091e687135baf5aef".unhex()
+        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }
+        assertArrayEquals(a1, mac.doFinal("FAVILLA-FOLDER-ANSWER-v1\u0000".toByteArray() + ByteArray(32) { (0x20 + it).toByte() }))
+        val a = AppChannel.open("c7a0a1a2a3a4a5a6a707000000e4a81a6a5580e63f16add24498bb9a2d106f73383f535f5184f986d8e4070d9f53a00108920ddbb0e63277737237623bd6e12af5fd3a5102ba2ed4130d422ecd9b3446b5c91f1d20283aa3d5ba8e4857dce8".unhex(), Credentials(key, "a0a1a2a3a4a5a6a7".unhex()))
+        assertEquals(0xC7, a.rsp); assertEquals(7L, a.ctr)
+        val done = SealedFolder.parseResult(a.body) as SealedFolder.Outcome.Done
+        assertArrayEquals(a1, done.answers[0]); assertArrayEquals(a2, done.answers[1])
+    }
+
     @Test fun byQr() {
         val challenge2 = ByteArray(32) { (0x40 + it).toByte() }
         val answer2 = "d1729ecc1e1bc55dc31130f79abe7eba71cb641ee4aba22091e687135baf5aef".unhex()

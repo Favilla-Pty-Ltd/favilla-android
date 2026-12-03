@@ -23,7 +23,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 object SealedFolder {
-    // ---- the KEY's bytes (numbers as proposed in issue #111)
+    // ---- the KEY's bytes (KEY 11ic with G0 v28; protocol doc, "The sealed folder")
 
     const val C_OPEN = 0x5A       // [n][challenge 32 x n], n 1 or 2 -> 0xB1 [status]
     const val C_RESULT = 0x5B     // none -> R_RESULT
@@ -61,9 +61,9 @@ object SealedFolder {
     }
 
     fun openStatusText(st: Int): String = when (st) {
-        0x04 -> "The KEY is not in VAULT. Restart the KEY and choose VAULT, then open the folder again."
+        0x04 -> "The KEY is not in VAULT, or its signer chip needs the newer firmware (G0 v28). Restart the KEY and choose VAULT, then open the folder again."
         0x05 -> "Your KEY is locked. Enter the VAULT PIN on the KEY, then open the folder again."
-        0x06 -> "The KEY is still asking about something else. Answer that on the KEY, then try again."
+        0x06 -> "The KEY is busy with another question or an import. Finish that on the KEY, then try again."
         0x07 -> "The KEY did not take the request. The sealed folder needs newer KEY firmware."
         else -> "The KEY refused (status 0x%02X).".format(st)
     }
