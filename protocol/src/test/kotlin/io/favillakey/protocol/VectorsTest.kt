@@ -16,6 +16,32 @@ class VectorsTest {
     private val k = ByteArray(32) { it.toByte() }
     private val creds = Credentials(k, "0102030405060708".unhex())
 
+    // ---- the bunker's 0xB9 answer with a drops list (KEY 11gj; firmware issue #103, 3 Dec 2026)
+
+    @Test fun bunkerRepliesAndDrops() {
+        val v = ("0301" + "0400" + "5b22225d" + "02" + "ce311877aabbccdd" + "01" + "0102030405060708" + "05").unhex()
+        assertEquals(
+            Bunker.Replies(true, listOf("[\"\"]"), listOf(Bunker.Drop("ce311877aabbccdd", 1), Bunker.Drop("0102030405060708", 5))),
+            Bunker.decodeReplies(v))
+        assertEquals(listOf("unpaired", "throttled"), Bunker.decodeReplies(v)!!.drops.map { it.text })
+        assertEquals(Bunker.Replies(false, emptyList()), Bunker.decodeReplies("020000".unhex()))
+        assertEquals(listOf(Bunker.Drop("ce311877aabbccdd", 3)), Bunker.decodeReplies(("0200" + "01" + "ce311877aabbccdd" + "03").unhex())!!.drops)
+        assertNull(Bunker.decodeReplies("0200".unhex()))
+        assertNull(Bunker.decodeReplies(v.copyOf(v.size - 1)))
+        assertNull(Bunker.decodeReplies(v + bytesOf(0)))
+        assertNull(Bunker.decodeReplies(("0000" + "01" + "ce311877aabbccdd" + "03").unhex()))
+        assertEquals(Bunker.Replies(false, emptyList()), Bunker.decodeReplies("0000".unhex()))
+        assertNull(Bunker.decodeReplies("000100000000".unhex()))
+    }
+
+    @Test fun websiteAlreadyCovered() {
+        val names = listOf("telstra.com", "my.telstra.com.au")
+        assertEquals("my.telstra.com.au", Sites.covering(names, "signon.telstra.com.au"))
+        assertEquals("telstra.com", Sites.covering(names, "https://www.Telstra.com/login"))
+        assertNull(Sites.covering(names, "bigpond.com"))
+        assertEquals("Already covered: my.telstra.com.au covers every telstra.com.au address.", AppChannel.pwAlsoCovered("my.telstra.com.au", "telstra.com.au"))
+    }
+
     // ---- the app channel: tests/app_chan_vector.py
 
     @Test fun fillRequestAndReport() {

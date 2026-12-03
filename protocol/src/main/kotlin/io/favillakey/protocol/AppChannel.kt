@@ -531,12 +531,17 @@ object AppChannel {
     // ---- Words for the KEY's statuses (the same sentences as the iPhone app, with "phone" for "iPhone")
 
     fun pwAlsoAck(st: Int, add: Boolean): String = when (st) {
-        0x07 -> "That isn't a website the KEY can take. Type an address with a dot, like my.example.com."
-        0x03 -> if (add) "The KEY no longer has this login." else "The KEY doesn't list that website for this login."
-        0x17 -> "This login already covers that website."
-        0x12 -> "No room: a login holds 8 other websites at most."
+        0x07 -> "Not a website. Type an address like my.example.com."
+        0x03 -> "That login or website isn't on the KEY any more. Read the list again."
+        0x17 -> "Already covered: this login already takes every address of that site."
+        0x12 -> "No room: a login holds up to 8 websites."
         else -> pwStatusText(st)
     }
+
+    /** S_EXISTS (0x17) in full: a website covers its whole registrable domain, so the one already there takes the new address too. */
+    fun pwAlsoCovered(by: String?, domain: String): String =
+        if (by.isNullOrEmpty()) "Already covered: this login already takes every $domain address."
+        else "Already covered: $by covers every $domain address."
 
     fun pwMergeAck(st: Int): String = when (st) {
         0x19 -> "These two have different usernames, so the KEY keeps them as two accounts."

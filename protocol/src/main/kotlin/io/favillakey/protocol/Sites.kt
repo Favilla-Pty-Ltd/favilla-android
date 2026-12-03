@@ -30,6 +30,14 @@ object Sites {
 
     fun sameFamily(a: String, b: String): Boolean = family(a) == family(b)
 
+    /** The one of a login's names (its site, then its websites) that already covers a new
+     *  website: the same registrable name, as the KEY's PW_ALSO rules. null: it would be new. */
+    fun covering(names: List<String>, website: String): String? {
+        val f = family(website)
+        if (f.isEmpty()) return null
+        return names.firstOrNull { family(it) == f }
+    }
+
     /** A best guess at an Android app's site from its package name, for an app
      *  that asks for a password without saying which site it belongs to:
      *  "com.example.android" -> "example.com". null when the name has no such shape. */
