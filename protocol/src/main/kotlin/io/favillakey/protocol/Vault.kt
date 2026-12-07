@@ -30,10 +30,13 @@ class VaultLock private constructor(
         const val PINNED = 4
         const val LENGTH = 76 + ENTRIES * 20 + ENTRIES * 7
         /** The length each position's opening must have, by level. */
-        val layouts: Map<Int, List<Int>> = mapOf(64 to listOf(58) + List(8) { 59 }, 80 to listOf(56) + List(8) { 59 })
+        val layouts: Map<Int, List<Int>> = mapOf(64 to listOf(58) + List(8) { 59 }, 72 to listOf(57) + List(8) { 59 },
+            80 to listOf(56) + List(8) { 59 }, 88 to listOf(55) + List(8) { 59 })
+        /** The levels a KEY makes (firmware 7d098c9): 80 and 88, picked on the KEY. 64 and 72 are test levels. */
+        val keyLevels: Set<Int> = setOf(80, 88)
 
-        /** `levels`: the levels taken. The KEY makes level 80; 64 is only the public test vector's. */
-        fun read(raw: ByteArray, levels: Set<Int> = setOf(80)): VaultLock {
+        /** `levels`: the levels taken. From a KEY, 80 or 88; 64 is only the public test vector's. */
+        fun read(raw: ByteArray, levels: Set<Int> = keyLevels): VaultLock {
             if (raw.size < 76 || !raw.copyOfRange(0, 4).contentEquals("FVPL".toByteArray())) throw Refused(Problem.NOT_A_LOCK)
             if (raw[4].toInt() != 1) throw Refused(Problem.VERSION)
             val level = raw[5].toInt() and 0xff

@@ -100,7 +100,18 @@ class VaultTest {
     }
 
     @Test fun refusals() {
-        assertEquals(VaultLock.Problem.LEVEL, refused(fvpl, setOf(80)))
+        assertEquals(VaultLock.Problem.LEVEL, refused(fvpl, VaultLock.keyLevels))
+        // Level 88 (firmware 7d098c9): the same lock at 88 has its own script and so its own address.
+        val lock = VaultLock.read(fvpl, setOf(64))
+        for (level in listOf(80, 88)) {
+            val at = changed(5) { level }
+            assertEquals(VaultLock.Problem.MISMATCH, refused(at, VaultLock.keyLevels))
+            val script = VaultLock.script(lock.commitments, lock.pub, VaultLock.layouts.getValue(level)).first
+            java.security.MessageDigest.getInstance("SHA-256").digest(script).copyInto(at, 10)
+            val l2 = VaultLock.read(at)
+            assertEquals(level, l2.level); assertEquals(lock.script.size, l2.script.size)
+            assert(!l2.program.contentEquals(lock.program)); assert(l2.address != lock.address)
+        }
         assertEquals(VaultLock.Problem.LENGTH, refused(fvpl.copyOf(fvpl.size - 1)))
         assertEquals(VaultLock.Problem.LENGTH, refused(fvpl + bytesOf(0)))
         assertEquals(VaultLock.Problem.VERSION, refused(changed(4) { 2 }))
