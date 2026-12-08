@@ -11,7 +11,7 @@
 // Two locks (8 Dec 2026, firmware issue #122, the KEY's docs/PQSB_SPLIT.md section 12). V1 is the lock with
 // pins: 79 entries, 9 positions. V2 is the lock with tags over groups: the level byte has 0x80 set (0xD0 is
 // level 80, 0xD8 level 88), 113 entries, 8 positions, about 20 times fewer tries. The level shown is the byte
-// without 0x80. V2 is NOT taken from a KEY yet: it has not run on a real KEY (firmware issue #121).
+// without 0x80.
 package io.favillakey.protocol
 
 import java.security.MessageDigest
@@ -56,7 +56,7 @@ class VaultLock private constructor(
                 put(level or TAG_FLAG, listOf(first) + List(7) { 59 })
             }
         }
-        /** The V2 level bytes a KEY makes. NOT passed as `levels` anywhere until the bench has passed (firmware #121). */
+        /** The V2 level bytes a KEY makes (level 80 and 88). Taken from a KEY with `keyLevels` (the owner's word, 8 Dec 2026). */
         val keyLevelsV2: Set<Int> = setOf(0xD0, 0xD8)
         /** How many tries a search is expected to take: V1 2^31.79 at level 80, V2 2^27.46; 256 times that at 88. */
         fun expectedTries(level: Int, tagged: Boolean = false): Double = Math.pow(2.0, level - (if (tagged) 52.54 else 48.21))
