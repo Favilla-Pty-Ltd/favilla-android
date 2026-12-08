@@ -7,18 +7,32 @@
 // takes the lock only if SHA256(script) is the program, so the address is proved, not trusted.
 //
 //   "FVPL" | ver 1 | level | index u32 LE | program 32 | pub 33 | n (79) | n x commitment 20 | n x coarse 7 (BE)
+//
+// Two locks (8 Dec 2026, firmware issue #122, the KEY's docs/PQSB_SPLIT.md section 12). V1 is the lock with
+// pins: 79 entries, 9 positions. V2 is the lock with tags over groups: the level byte has 0x80 set (0xD0 is
+// level 80, 0xD8 level 88), 113 entries, 8 positions, about 20 times fewer tries. The level shown is the byte
+// without 0x80. V2 is NOT taken from a KEY yet: it has not run on a real KEY (firmware issue #121).
 package io.favillakey.protocol
 
 import java.security.MessageDigest
 
 class VaultLock private constructor(
-    val level: Int, val index: Long, val program: ByteArray, val pub: ByteArray,
+    /** The level byte as the KEY sends it (0x80 set for V2). */
+    val levelByte: Int, val index: Long, val program: ByteArray, val pub: ByteArray,
     val commitments: List<ByteArray>, val coarse: List<ByteArray>,
     /** The witness script, and where each digest's script code starts in it. */
     val script: ByteArray, val codes: List<Int>, val serialized: ByteArray,
 ) {
     enum class Problem { NOT_A_LOCK, VERSION, LEVEL, COUNT, LENGTH, MISMATCH }
     class Refused(val problem: Problem) : Exception(problem.name)
+
+    /** What is shown: the level without the V2 mark, and the lock as V1 or V2. */
+    val level: Int get() = levelByte and 0x7f
+    val tagged: Boolean get() = levelByte and TAG_FLAG != 0
+    val version: String get() = if (tagged) "V2" else "V1"
+    /** How many entries the lock has, and how many positions a spend opens. */
+    val n: Int get() = if (tagged) TAG_ENTRIES else ENTRIES
+    val h: Int get() = if (tagged) TAG_POSITIONS else POSITIONS
 
     val scriptPubKey: ByteArray get() = bytesOf(0x00, 0x20) + program
     /** The vault's one address (P2WSH, bc1q..., 62 characters). */
@@ -29,9 +43,23 @@ class VaultLock private constructor(
         const val POSITIONS = 9
         const val PINNED = 4
         const val LENGTH = 76 + ENTRIES * 20 + ENTRIES * 7
-        /** The length each position's opening must have, by level. */
-        val layouts: Map<Int, List<Int>> = mapOf(64 to listOf(58) + List(8) { 59 }, 72 to listOf(57) + List(8) { 59 },
-            80 to listOf(56) + List(8) { 59 }, 88 to listOf(55) + List(8) { 59 })
+        /** V2, the lock with tags: its mark in the level byte, and its sizes. */
+        const val TAG_FLAG = 0x80
+        const val TAG_ENTRIES = 113
+        const val TAG_POSITIONS = 8
+        const val TAG_GROUPS = 3
+        const val TAG_LENGTH = 76 + TAG_ENTRIES * 20 + TAG_ENTRIES * 7
+        /** The length each position's opening must have, by level byte: nine positions for V1, eight for V2. */
+        val layouts: Map<Int, List<Int>> = buildMap {
+            for ((level, first) in listOf(64 to 58, 72 to 57, 80 to 56, 88 to 55)) {
+                put(level, listOf(first) + List(8) { 59 })
+                put(level or TAG_FLAG, listOf(first) + List(7) { 59 })
+            }
+        }
+        /** The V2 level bytes a KEY makes. NOT passed as `levels` anywhere until the bench has passed (firmware #121). */
+        val keyLevelsV2: Set<Int> = setOf(0xD0, 0xD8)
+        /** How many tries a search is expected to take: V1 2^31.79 at level 80, V2 2^27.46; 256 times that at 88. */
+        fun expectedTries(level: Int, tagged: Boolean = false): Double = Math.pow(2.0, level - (if (tagged) 52.54 else 48.21))
         /** The levels a KEY makes (firmware 7d098c9): 80 and 88, picked on the KEY. 64 and 72 are test levels. */
         val keyLevels: Set<Int> = setOf(80, 88)
 
@@ -42,16 +70,18 @@ class VaultLock private constructor(
             val level = raw[5].toInt() and 0xff
             val layout = layouts[level]
             if (level !in levels || layout == null) throw Refused(Problem.LEVEL)
-            if ((raw[75].toInt() and 0xff) != ENTRIES) throw Refused(Problem.COUNT)
-            if (raw.size != LENGTH) throw Refused(Problem.LENGTH)
+            val tagged = level and TAG_FLAG != 0
+            val count = if (tagged) TAG_ENTRIES else ENTRIES
+            if ((raw[75].toInt() and 0xff) != count) throw Refused(Problem.COUNT)
+            if (raw.size != 76 + 27 * count) throw Refused(Problem.LENGTH)
             var index = 0L
             for (k in 0 until 4) index = index or ((raw[6 + k].toLong() and 0xff) shl (8 * k))
             val program = raw.copyOfRange(10, 42)
             val pub = raw.copyOfRange(42, 75)
-            val coms = List(ENTRIES) { raw.copyOfRange(76 + 20 * it, 96 + 20 * it) }
-            val at = 76 + 20 * ENTRIES
-            val coarse = List(ENTRIES) { raw.copyOfRange(at + 7 * it, at + 7 * it + 7) }
-            val (script, codes) = script(coms, pub, layout)
+            val coms = List(count) { raw.copyOfRange(76 + 20 * it, 96 + 20 * it) }
+            val at = 76 + 20 * count
+            val coarse = List(count) { raw.copyOfRange(at + 7 * it, at + 7 * it + 7) }
+            val (script, codes) = if (tagged) tagScript(coms, pub, layout) else script(coms, pub, layout)
             if (!MessageDigest.getInstance("SHA-256").digest(script).contentEquals(program)) throw Refused(Problem.MISMATCH)
             return VaultLock(level, index, program, pub, coms, coarse, script, codes, raw.copyOf())
         }
@@ -96,10 +126,75 @@ class VaultLock private constructor(
                     s.write(num(depth(tag))); put(0x7a, 0xa6, 0x88); below.remove(tag); top = 0
                 }
             }
+            return gatesAndKey(s, pool, pub, layout)
+        }
+
+        // V2's schedule (the KEY's phone.py, tag_events): a letter checks a group's tag, 'l' is a lookup of the
+        // group on top, 'f' a lookup with a number of its own. Groups A, B, C are joined from 3, 2 and 2 lookups.
+        private const val SCHEDULE = "AllBlCllllf"
+        private val SIZES = listOf(3, 2, 2)
+        private class Event(val kind: Char, val group: Int, val above: Int, val position: Int)
+        /** The events, and the positions of each group's copies. */
+        private fun tagEvents(): Pair<List<Event>, List<List<Int>>> {
+            val stack = ArrayList<Pair<Int, Int>>()
+            val events = ArrayList<Event>()
+            val copies = SIZES.map { IntArray(it) { -1 } }
+            var position = 0
+            for (c in SCHEDULE) {
+                val g = "ABC".indexOf(c)
+                if (g >= 0) {
+                    for (j in 0 until SIZES[g]) stack.add(g to j)
+                    events.add(Event('T', g, stack.size, -1))
+                } else if (c == 'l') {
+                    val (tg, tj) = stack.removeAt(stack.size - 1)
+                    events.add(Event('l', tg, stack.size, position))
+                    copies[tg][tj] = position
+                    position += 1
+                } else {
+                    events.add(Event('f', -1, stack.size, position))
+                    position += 1
+                }
+            }
+            return events to copies.map { it.toList() }
+        }
+
+        /** The V2 lock script (SegWit PQSB with tags over groups), as the KEY's `tag_script_of` builds it. */
+        internal fun tagScript(coms: List<ByteArray>, pub: ByteArray, layout: List<Int>): Pair<ByteArray, List<Int>> {
+            val (events, copies) = tagEvents()
+            val below = ArrayList<Item>()
+            for (g in 0 until TAG_GROUPS) below.add(Item(0, g))
+            for (i in TAG_POSITIONS - 1 downTo 0) for (kind in 1..5) below.add(Item(kind, i))
+            var pool = TAG_ENTRIES
+            var top = 0
+            fun depth(it: Item) = top + pool + below.size - 1 - below.indexOf(it)
+            val s = java.io.ByteArrayOutputStream()
+            fun put(vararg b: Int) { for (x in b) s.write(x) }
+            for (j in TAG_ENTRIES downTo 1) { put(20); s.write(coms[j - 1]) }
+            for (e in events) {
+                if (e.kind == 'T') {
+                    for (q in copies[e.group]) { val idx = Item(5, q); s.write(num(depth(idx))); put(0x7a); below.remove(idx); top += 1 }
+                    if (SIZES[e.group] == 3) put(0x6f, 0x94, 0x94) else put(0x6e, 0x94, 0x90)
+                    top += 1
+                    put(0x7a); pool -= 1
+                    val tag = Item(0, e.group)
+                    s.write(num(depth(tag))); put(0x7a, 0xa6, 0x88); below.remove(tag); top -= 1
+                } else {
+                    if (e.kind == 'f') { val idx = Item(5, e.position); s.write(num(depth(idx))); put(0x7a); below.remove(idx); top += 1 }
+                    put(0x7a); pool -= 1
+                    s.write(num(depth(Item(3, e.position)))); put(0x79, 0xa9, 0x88); top -= 1
+                }
+            }
+            check(top == 0)
+            return gatesAndKey(s, pool, pub, layout)
+        }
+
+        /** The end of both locks' scripts: the pool dropped, the gate of each position, the co-signature key. */
+        private fun gatesAndKey(s: java.io.ByteArrayOutputStream, pool: Int, pub: ByteArray, layout: List<Int>): Pair<ByteArray, List<Int>> {
+            fun put(vararg b: Int) { for (x in b) s.write(x) }
             repeat(pool / 2) { put(0x6d) }
             repeat(pool % 2) { put(0x75) }
             val codes = arrayListOf(0)
-            for (i in 0 until POSITIONS) {
+            for (i in layout.indices) {
                 put(0x78); s.write(num(3)); put(0x79, 0xad); s.write(num(3)); put(0x79, 0x82); s.write(num(layout[i])); put(0x88, 0x78, 0xad, 0xab)
                 codes.add(s.size())
                 put(0xad, 0xad)

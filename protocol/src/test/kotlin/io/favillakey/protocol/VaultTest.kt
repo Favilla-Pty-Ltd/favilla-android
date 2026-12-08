@@ -99,6 +99,33 @@ class VaultTest {
         assertArrayEquals(bytesOf(0x00, 0x20) + program, lock.scriptPubKey)
     }
 
+    // V2, the lock with tags (firmware issue #122): the KEY's vector, the same file as the iPhone app's
+    // BitcoinCore/Vectors/pqsb_tags.json (harness/pqsb_split/vectors_tags.json, level 64, level byte 0xC0).
+    private val tags: String by lazy { javaClass.getResource("/pqsb_tags.json")!!.readText() }
+    private fun field(name: String): String = Regex("\"" + name + "\"\\s*:\\s*\"([^\"]*)\"").find(tags)!!.groupValues[1]
+
+    @Test fun lockV2() {
+        val raw = field("fvpl_hex").unhex()
+        assertEquals(VaultLock.TAG_LENGTH, raw.size); assertEquals(3127, raw.size)
+        val lock = VaultLock.read(raw, setOf(0xC0))
+        assertEquals(0xC0, lock.levelByte); assertEquals(64, lock.level); assertEquals("V2", lock.version)
+        assertEquals(113, lock.n); assertEquals(8, lock.h); assertEquals(7L, lock.index)
+        assertEquals(2686, lock.script.size)
+        assertArrayEquals(field("script_hex").unhex(), lock.script)
+        assertArrayEquals(field("program_hex").unhex(), lock.program)
+        assertEquals(listOf(0, 2544, 2559, 2574, 2589, 2604, 2619, 2634, 2649), lock.codes)
+        assertEquals(field("address"), lock.address)
+        // Not taken where only a KEY's levels are: V2 waits for its bench (firmware issue #121).
+        assertEquals(VaultLock.Problem.LEVEL, refused(raw, VaultLock.keyLevels))
+        assertEquals(VaultLock.Problem.LEVEL, refused(raw, setOf(64, 80, 88)))
+        assertEquals(VaultLock.Problem.COUNT, refused(raw.copyOf().also { it[5] = 64 }, setOf(64)))
+        assertEquals(VaultLock.Problem.MISMATCH, refused(raw.copyOf().also { it[200] = (it[200].toInt() xor 1).toByte() }, setOf(0xC0)))
+        assertEquals(VaultLock.Problem.LENGTH, refused(raw.copyOf(raw.size - 1), setOf(0xC0)))
+        assertEquals("V1", VaultLock.read(fvpl, setOf(64)).version)
+        assertEquals(Math.pow(2.0, 27.46), VaultLock.expectedTries(80, true), 1.0)
+        assertEquals(256.0, VaultLock.expectedTries(88, true) / VaultLock.expectedTries(80, true), 0.001)
+    }
+
     @Test fun refusals() {
         assertEquals(VaultLock.Problem.LEVEL, refused(fvpl, VaultLock.keyLevels))
         // Level 88 (firmware 7d098c9): the same lock at 88 has its own script and so its own address.
