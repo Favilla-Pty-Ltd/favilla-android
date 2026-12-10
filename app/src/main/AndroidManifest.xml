@@ -45,6 +45,7 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity=""
+            android:windowSoftInputMode="stateAlwaysHidden"
             android:theme="@style/Theme.Favilla.Sheet" />
 
         <!-- Passwords and passkeys for other apps (Credential Manager, Android 14 and later). -->

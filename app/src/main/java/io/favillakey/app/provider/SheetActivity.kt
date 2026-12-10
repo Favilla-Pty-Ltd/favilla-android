@@ -15,6 +15,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -102,6 +103,10 @@ class SheetActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // The sheet has no text box, so it must never take the keyboard (IME) away from the app behind it. Without
+        // this flag Android makes this focusable window the keyboard's target; when the sheet closes after an autofill
+        // the keyboard's binding to Chrome is left broken until the phone is restarted (10 Dec 2026, the owner's Pixel).
+        window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
         Store.init(this)
         val demo = if (BuildConfig.DEBUG) intent.getStringExtra("demo") else null
         if (demo != null) sample(demo) else if (!BleLink.allowed(this)) {
