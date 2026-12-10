@@ -306,6 +306,26 @@ fun SettingsScreen(m: AppModel, providerOn: Boolean, openProviderSettings: () ->
                 )
                 if (m.paired) Text("Forget the app's pairing", style = Brand.font(15), color = c.danger, modifier = Modifier.padding(top = 18.dp).clickable { m.forgetPairing() })
             }
+            SectionLabel("Sign-ins in other apps", Modifier.padding(top = 10.dp))
+            Card {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val on = try { ctx.getSystemService(android.view.autofill.AutofillManager::class.java)?.hasEnabledAutofillServices() == true } catch (e: Exception) { false }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Fill passwords and passkeys", style = Brand.font(17, FontWeight.SemiBold), color = c.ink, modifier = Modifier.weight(1f))
+                    Text(if (on) "On" else "Off", style = Brand.small, color = if (on) c.brass else c.grey)
+                }
+                Text(
+                    "Choose Favilla KEY as this phone's service for passwords, passkeys and autofill. A sign-in box then offers Favilla KEY, and a press on the KEY fills it. In Chrome, also turn on Settings > Autofill services > Autofill using another service.",
+                    style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp, bottom = 14.dp),
+                )
+                BrandButton(if (on) "OPEN THE PHONE'S SETTING" else "CHOOSE FAVILLA KEY", filled = !on) {
+                    try {
+                        ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, android.net.Uri.parse("package:" + ctx.packageName)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (e: Exception) {
+                        try { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e2: Exception) { }
+                    }
+                }
+            }
             SectionLabel("Mode", Modifier.padding(top = 10.dp))
             Card(padding = 0.dp) {
                 ListRow("Home", "Choose VAULT or NOSTR") { m.go(Screen.Home) }

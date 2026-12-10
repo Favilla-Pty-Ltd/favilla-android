@@ -8,6 +8,16 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
 
+    <!-- Browsers, so the Autofill service can check one's signing certificate against the published list before
+         it takes a page's address from it. Nothing else about other apps is read. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup"
@@ -51,6 +61,21 @@
             <meta-data
                 android:name="android.credentials.provider"
                 android:resource="@xml/provider" />
+        </service>
+
+        <!-- Ordinary password boxes in browsers and apps (Android Autofill): one row, "Favilla KEY", which opens the sheet. -->
+        <service
+            android:name=".provider.FavillaAutofillService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/provider_label"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.autofill"
+                android:resource="@xml/autofill_service" />
         </service>
     </application>
 </manifest>

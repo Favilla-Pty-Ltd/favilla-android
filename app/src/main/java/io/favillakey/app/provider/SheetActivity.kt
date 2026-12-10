@@ -47,6 +47,10 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialUnknownException
 import androidx.credentials.provider.CallingAppInfo
 import androidx.credentials.provider.PendingIntentHandler
+import android.service.autofill.Dataset
+import android.view.autofill.AutofillId
+import android.view.autofill.AutofillManager
+import android.view.autofill.AutofillValue
 import io.favillakey.app.BleLink
 import io.favillakey.app.Brand
 import io.favillakey.app.BrandButton
@@ -88,6 +92,8 @@ class SheetActivity : ComponentActivity() {
     private var job: Job? = null
     private var creating = false
     private var answered = false
+    /** Opened from a password box by Android Autofill (FavillaAutofillService): the login goes into the two boxes. */
+    private val autofill: Boolean get() = intent.action == FavillaAutofillService.FILL
 
     private val askBluetooth = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
         if (got.values.all { it }) start() else failure = BleLink.NOT_ALLOWED
@@ -142,6 +148,13 @@ class SheetActivity : ComponentActivity() {
 
     /** Fill in the sheet's heading before anything is asked of the KEY. */
     private fun describe() {
+        if (autofill) {
+            purpose = Purpose.Password
+            site = intent.getStringExtra(FavillaAutofillService.SITE).orEmpty()
+            caller = intent.getStringExtra(FavillaAutofillService.CALLER).orEmpty()
+            if (site.isEmpty()) failure = "The request from the phone couldn't be read."
+            return
+        }
         try {
             if (intent.action == FavillaCredentialService.CREATE) {
                 val req = PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent) ?: return
@@ -208,6 +221,20 @@ class SheetActivity : ComponentActivity() {
     private suspend fun password(ch: KeyChannel, result: Intent) {
         val login = ch.fill(site) { phase = 1 }
         Store.noteFill(Sites.family(site))          // the site's family and the time, never the login
+        if (autofill) {
+            // Straight into the boxes Autofill named; the phone fills them when this sheet closes.
+            val userId = intent.getParcelableExtra(FavillaAutofillService.USER_ID, AutofillId::class.java)
+            val passId = intent.getParcelableExtra(FavillaAutofillService.PASS_ID, AutofillId::class.java)
+            @Suppress("DEPRECATION")
+            val data = Dataset.Builder()
+            @Suppress("DEPRECATION")
+            run {
+                userId?.let { data.setValue(it, AutofillValue.forText(login.user)) }
+                passId?.let { data.setValue(it, AutofillValue.forText(login.password)) }
+            }
+            result.putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, data.build())
+            return
+        }
         PendingIntentHandler.setGetCredentialResponse(result, GetCredentialResponse(PasswordCredential(login.user, login.password)))
     }
 
@@ -293,6 +320,7 @@ class SheetActivity : ComponentActivity() {
 
     /** Close: the phone is told the owner stopped, or what went wrong. Never a login. */
     private fun close() {
+        if (!answered && autofill) { job?.cancel(); setResult(Activity.RESULT_CANCELED); finish(); return }
         if (!answered) {
             job?.cancel()
             val result = Intent()
