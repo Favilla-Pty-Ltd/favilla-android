@@ -53,9 +53,30 @@ class FavillaAutofillService : AutofillService() {
         class Form(var user: AutofillId? = null, var pass: AutofillId? = null, var domain: String? = null) {
             /** The box for a one-time code, or the row of single-digit boxes some pages use, in order. */
             val codes = ArrayList<AutofillId>()
+            /** Every visible text box as the page describes it (attributes only, never what was typed), for the log. */
+            val seen = ArrayList<String>()
         }
 
-        private val codeWords = listOf("otp", "totp", "2fa", "twofa", "twofactor", "two-factor", "two_factor", "mfa", "onetime", "one-time", "one_time", "verification", "authcode", "auth-code", "auth_code", "securitycode", "security-code", "security_code")
+        private val codeWords = listOf("otp", "totp", "2fa", "twofa", "twofactor", "two-factor", "two_factor", "mfa", "onetime", "one-time", "one_time", "verification", "authcode", "auth-code", "auth_code", "securitycode", "security-code", "security_code", "authentication", "authenticator", "token")
+
+        /** An html attribute of an input box as the page wrote it, or "" (also "" for a box that is not a web page's). */
+        private fun htmlAttr(n: AssistStructure.ViewNode, name: String): String {
+            val html = n.htmlInfo ?: return ""
+            if (!html.tag.equals("input", ignoreCase = true)) return ""
+            return html.attributes?.firstOrNull { it.first.equals(name, ignoreCase = true) }?.second.orEmpty()
+        }
+
+        /** Does this box take one character only? The single boxes of a code some pages draw, with nothing else marking them. */
+        private fun oneChar(n: AssistStructure.ViewNode): Boolean = n.maxTextLength == 1 || htmlAttr(n, "maxlength").trim() == "1"
+
+        /** One box for the log: what the page says about it. Never its text. */
+        private fun describe(n: AssistStructure.ViewNode): String {
+            fun clean(v: String) = v.replace(Regex("[\\[\\]\\r\\n]"), " ").take(40)
+            val max = htmlAttr(n, "maxlength").ifEmpty { if (n.maxTextLength >= 0) n.maxTextLength.toString() else "" }
+            return "name=" + clean(htmlAttr(n, "name")) + " id=" + clean(htmlAttr(n, "id").ifEmpty { n.idEntry.orEmpty() }) +
+                " autocomplete=" + clean(htmlAttr(n, "autocomplete")) + " inputmode=" + clean(htmlAttr(n, "inputmode")) +
+                " maxlength=" + clean(max) + " placeholder=" + clean(htmlAttr(n, "placeholder").ifEmpty { n.hint.orEmpty() })
+        }
 
         /** Is this a box for a one-time code? By what the page or app says about it, never by guessing from digits alone. */
         private fun isCode(n: AssistStructure.ViewNode): Boolean {
@@ -64,7 +85,8 @@ class FavillaAutofillService : AutofillService() {
             val attrs = if (html != null && html.tag.equals("input", ignoreCase = true)) html.attributes else null
             fun attr(name: String) = attrs?.firstOrNull { it.first.equals(name, ignoreCase = true) }?.second.orEmpty().lowercase()
             if (attr("autocomplete").contains("one-time-code")) return true
-            val named = (attr("name") + " " + attr("id") + " " + n.idEntry.orEmpty() + " " + n.hint.orEmpty()).lowercase()
+            val named = (attr("name") + " " + attr("id") + " " + attr("placeholder") + " " + attr("aria-label") + " " + attr("title") + " " + attr("label") +
+                " " + n.idEntry.orEmpty() + " " + n.hint.orEmpty()).lowercase()
             return codeWords.any { named.contains(it) }
         }
 
@@ -97,10 +119,13 @@ class FavillaAutofillService : AutofillService() {
             val f = Form()
             var lastText: AutofillId? = null
             var hinted: AutofillId? = null
+            val boxes = ArrayList<Pair<AutofillId, Boolean>>()      // every visible text box in order, and whether it takes one character
             fun walk(n: AssistStructure.ViewNode) {
                 if (f.domain == null && !n.webDomain.isNullOrEmpty()) f.domain = n.webDomain
                 val id = n.autofillId
                 if (id != null && n.autofillType == View.AUTOFILL_TYPE_TEXT && n.visibility == View.VISIBLE) {
+                    boxes.add(Pair(id, oneChar(n)))
+                    f.seen.add(describe(n))
                     if (isPassword(n)) {
                         if (f.pass == null) { f.pass = id; if (f.user == null) f.user = hinted ?: lastText }
                     } else if (isCode(n)) {
@@ -113,6 +138,25 @@ class FavillaAutofillService : AutofillService() {
                 for (i in 0 until n.childCount) walk(n.getChildAt(i))
             }
             for (w in 0 until structure.windowNodeCount) walk(structure.getWindowNodeAt(w).rootViewNode)
+            // A code drawn as 6 to 8 boxes of one character each, with nothing marking them (10 Dec 2026): on a page
+            // with no password box, the first such run is the code's boxes, in order. Also taken when the page marked
+            // only some boxes of that run, so that the code is never put whole into a box that holds one character.
+            if (f.pass == null) {
+                var i = 0
+                while (i < boxes.size) {
+                    var j = i
+                    while (j < boxes.size && boxes[j].second) j++
+                    if (j - i in 6..8) {
+                        val run = boxes.subList(i, j).map { it.first }
+                        if (f.codes.isEmpty() || (f.codes.size < run.size && run.containsAll(f.codes))) {
+                            f.codes.clear(); f.codes.addAll(run)
+                            hinted?.let { h -> if (run.contains(h)) hinted = null }
+                        }
+                        break
+                    }
+                    i = if (j == i) i + 1 else j
+                }
+            }
             if (f.pass == null) f.user = hinted          // a page that asks for the name first
             return f
         }
@@ -148,6 +192,9 @@ class FavillaAutofillService : AutofillService() {
             val pkg = structure?.activityComponent?.packageName
             if (structure == null || pkg == null || pkg == packageName || !Store.isPaired) { callback.onSuccess(null); return }
             val form = read(structure)
+            // One line a request, for a site that is not recognised: what each text box says of itself, never a typed value.
+            KeyClient.log("autofill: $pkg, ${form.seen.size} text boxes, ${form.codes.size} code, password ${if (form.pass != null) "yes" else "no"}" +
+                form.seen.take(12).joinToString("") { " [$it]" } + if (form.seen.size > 12) " +${form.seen.size - 12} more" else "")
             if (form.pass == null && form.user == null && form.codes.isEmpty()) { callback.onSuccess(null); return }
             // A page's address counts only from a browser Favilla can check; otherwise the app is asked about as itself.
             val domain = form.domain
