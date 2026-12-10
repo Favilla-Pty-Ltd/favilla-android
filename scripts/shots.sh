@@ -20,7 +20,7 @@ shoot() {   # shoot <file name> <sample run>
 }
 
 adb shell cmd uimode night yes
-for m in unpaired home-vault home-nostr pair pair-code vault vault-tidy vault-sheet vault-add vault-asking settings settings-nostr x-signin x-waiting x-passkey x-create x-save x-save-change x-failed; do
+for m in unpaired home-vault home-nostr pair pair-code vault vault-tidy vault-sheet vault-add vault-asking settings settings-nostr x-signin x-waiting x-code x-passkey x-create x-save x-save-change x-failed; do
   shoot "$m" "$m"
 done
 adb shell cmd uimode night no

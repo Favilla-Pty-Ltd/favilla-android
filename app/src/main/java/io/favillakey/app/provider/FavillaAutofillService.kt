@@ -42,13 +42,31 @@ import java.security.MessageDigest
 class FavillaAutofillService : AutofillService() {
     companion object {
         const val FILL = "io.favillakey.app.AUTOFILL"
+        const val CODE = "io.favillakey.app.AUTOFILL_CODE"
+        const val CODE_IDS = "codeIds"
         const val SITE = "site"
         const val CALLER = "caller"
         const val USER_ID = "userId"
         const val PASS_ID = "passId"
 
         /** The two boxes of a sign-in form, and the page's address if the form is a web page. */
-        class Form(var user: AutofillId? = null, var pass: AutofillId? = null, var domain: String? = null)
+        class Form(var user: AutofillId? = null, var pass: AutofillId? = null, var domain: String? = null) {
+            /** The box for a one-time code, or the row of single-digit boxes some pages use, in order. */
+            val codes = ArrayList<AutofillId>()
+        }
+
+        private val codeWords = listOf("otp", "totp", "2fa", "twofa", "twofactor", "two-factor", "two_factor", "mfa", "onetime", "one-time", "one_time", "verification", "authcode", "auth-code", "auth_code", "securitycode", "security-code", "security_code")
+
+        /** Is this a box for a one-time code? By what the page or app says about it, never by guessing from digits alone. */
+        private fun isCode(n: AssistStructure.ViewNode): Boolean {
+            if (n.autofillHints?.any { h -> h.contains("otp", ignoreCase = true) || h.contains("one-time", ignoreCase = true) || h.contains("onetime", ignoreCase = true) } == true) return true
+            val html = n.htmlInfo
+            val attrs = if (html != null && html.tag.equals("input", ignoreCase = true)) html.attributes else null
+            fun attr(name: String) = attrs?.firstOrNull { it.first.equals(name, ignoreCase = true) }?.second.orEmpty().lowercase()
+            if (attr("autocomplete").contains("one-time-code")) return true
+            val named = (attr("name") + " " + attr("id") + " " + n.idEntry.orEmpty() + " " + n.hint.orEmpty()).lowercase()
+            return codeWords.any { named.contains(it) }
+        }
 
         private fun isPassword(n: AssistStructure.ViewNode): Boolean {
             if (n.autofillHints?.any { it.contains("password", ignoreCase = true) } == true) return true
@@ -85,6 +103,8 @@ class FavillaAutofillService : AutofillService() {
                 if (id != null && n.autofillType == View.AUTOFILL_TYPE_TEXT && n.visibility == View.VISIBLE) {
                     if (isPassword(n)) {
                         if (f.pass == null) { f.pass = id; if (f.user == null) f.user = hinted ?: lastText }
+                    } else if (isCode(n)) {
+                        if (f.codes.size < 8) f.codes.add(id)
                     } else {
                         if (isUser(n) && hinted == null) hinted = id
                         if (f.pass == null) lastText = id
@@ -128,11 +148,29 @@ class FavillaAutofillService : AutofillService() {
             val pkg = structure?.activityComponent?.packageName
             if (structure == null || pkg == null || pkg == packageName || !Store.isPaired) { callback.onSuccess(null); return }
             val form = read(structure)
-            if (form.pass == null && form.user == null) { callback.onSuccess(null); return }
+            if (form.pass == null && form.user == null && form.codes.isEmpty()) { callback.onSuccess(null); return }
             // A page's address counts only from a browser Favilla can check; otherwise the app is asked about as itself.
             val domain = form.domain
             val site = if (domain != null && trustedBrowser(this, pkg)) Sites.host(domain) else (Sites.fromPackage(pkg) ?: pkg)
             val label = try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() } catch (e: Exception) { pkg }
+
+            val response = FillResponse.Builder()
+            if (form.codes.isNotEmpty()) {
+                // A one-time code: its own row under the code box, which opens the sheet for the code.
+                val openCode = Intent(this, SheetActivity::class.java).setAction(CODE).setPackage(packageName)
+                    .putExtra(SITE, site).putExtra(CALLER, label).putParcelableArrayListExtra(CODE_IDS, form.codes)
+                val codeSender = PendingIntent.getActivity(this, ++code, openCode, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT).intentSender
+                val codeRow = RemoteViews(packageName, R.layout.autofill_row)
+                codeRow.setTextViewText(R.id.autofill_title, "Favilla KEY")
+                codeRow.setTextViewText(R.id.autofill_sub, "One-time code for $site from the KEY")
+                @Suppress("DEPRECATION")
+                val codeData = Dataset.Builder(codeRow)
+                @Suppress("DEPRECATION")
+                run { for (id in form.codes) codeData.setValue(id, null) }
+                codeData.setAuthentication(codeSender)
+                response.addDataset(codeData.build())
+            }
+            if (form.pass == null && form.user == null) { callback.onSuccess(response.build()); return }
 
             val open = Intent(this, SheetActivity::class.java).setAction(FILL).setPackage(packageName)
                 .putExtra(SITE, site).putExtra(CALLER, label).putExtra(USER_ID, form.user).putExtra(PASS_ID, form.pass)
@@ -150,7 +188,7 @@ class FavillaAutofillService : AutofillService() {
                 form.user?.let { data.setValue(it, null) }
             }
             data.setAuthentication(sender)
-            callback.onSuccess(FillResponse.Builder().addDataset(data.build()).build())
+            callback.onSuccess(response.addDataset(data.build()).build())
         } catch (e: Exception) {
             KeyClient.log("autofill: $e")
             callback.onSuccess(null)

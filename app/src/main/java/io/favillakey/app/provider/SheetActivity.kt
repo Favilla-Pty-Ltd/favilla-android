@@ -80,7 +80,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 class SheetActivity : ComponentActivity() {
-    enum class Purpose { Password, PasskeySignIn, PasskeyCreate, SavePassword }
+    enum class Purpose { Password, PasskeySignIn, PasskeyCreate, SavePassword, Code }
 
     private var purpose by mutableStateOf(Purpose.Password)
     private var site by mutableStateOf("")
@@ -93,7 +93,7 @@ class SheetActivity : ComponentActivity() {
     private var creating = false
     private var answered = false
     /** Opened from a password box by Android Autofill (FavillaAutofillService): the login goes into the two boxes. */
-    private val autofill: Boolean get() = intent.action == FavillaAutofillService.FILL
+    private val autofill: Boolean get() = intent.action == FavillaAutofillService.FILL || intent.action == FavillaAutofillService.CODE
 
     private val askBluetooth = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
         if (got.values.all { it }) start() else failure = BleLink.NOT_ALLOWED
@@ -149,7 +149,7 @@ class SheetActivity : ComponentActivity() {
     /** Fill in the sheet's heading before anything is asked of the KEY. */
     private fun describe() {
         if (autofill) {
-            purpose = Purpose.Password
+            purpose = if (intent.action == FavillaAutofillService.CODE) Purpose.Code else Purpose.Password
             site = intent.getStringExtra(FavillaAutofillService.SITE).orEmpty()
             caller = intent.getStringExtra(FavillaAutofillService.CALLER).orEmpty()
             if (site.isEmpty()) failure = "The request from the phone couldn't be read."
@@ -202,6 +202,7 @@ class SheetActivity : ComponentActivity() {
                         Purpose.PasskeySignIn -> passkeySignIn(ch, result)
                         Purpose.PasskeyCreate -> passkeyCreate(ch, result)
                         Purpose.SavePassword -> savePassword(ch, result)
+                        Purpose.Code -> code(ch, result)
                     }
                 }
                 phase = 2
@@ -216,6 +217,22 @@ class SheetActivity : ComponentActivity() {
                 failure = "Something went wrong (${e.javaClass.simpleName})."
             }
         }
+    }
+
+    /** A one-time code from the KEY, straight into the box (or the row of single-digit boxes) Autofill named. */
+    private suspend fun code(ch: KeyChannel, result: Intent) {
+        phase = 1
+        val digits = ch.otp(site)
+        val ids = intent.getParcelableArrayListExtra(FavillaAutofillService.CODE_IDS, AutofillId::class.java).orEmpty()
+        if (ids.isEmpty()) throw KeyFailure("The request from the phone couldn't be read.")
+        @Suppress("DEPRECATION")
+        val data = Dataset.Builder()
+        @Suppress("DEPRECATION")
+        run {
+            if (ids.size > 1 && ids.size == digits.length) ids.forEachIndexed { i, id -> data.setValue(id, AutofillValue.forText(digits[i].toString())) }
+            else data.setValue(ids[0], AutofillValue.forText(digits))
+        }
+        result.putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, data.build())
     }
 
     private suspend fun password(ch: KeyChannel, result: Intent) {
@@ -342,6 +359,7 @@ class SheetActivity : ComponentActivity() {
             name.startsWith("x-passkey") -> { purpose = Purpose.PasskeySignIn; phase = 1 }
             name.startsWith("x-create") -> { purpose = Purpose.PasskeyCreate; phase = 1 }
             name.startsWith("x-save") -> { purpose = Purpose.SavePassword; phase = 1; change = name.endsWith("change") }
+            name.startsWith("x-code") -> { purpose = Purpose.Code; phase = 1 }
             name.startsWith("x-failed") -> { purpose = Purpose.Password; failure = AppChannel.fillStatusText(0x03) }
             name.startsWith("x-waiting") -> { purpose = Purpose.Password; phase = 1 }
             else -> { purpose = Purpose.Password; phase = 0 }
@@ -356,22 +374,24 @@ class SheetActivity : ComponentActivity() {
         val c = Brand.c
         val failed = failure
         val headline = when {
-            failed != null -> when (purpose) { Purpose.PasskeyCreate -> "No passkey made"; Purpose.SavePassword -> "Not saved"; else -> "Not signed in" }
-            phase == 2 -> when (purpose) { Purpose.PasskeyCreate -> "Passkey made"; Purpose.SavePassword -> "Saved on your KEY"; else -> "Signed in" }
-            phase == 1 -> when (purpose) { Purpose.Password -> "Choose the login on your KEY"; Purpose.SavePassword -> "Hold ENTER on your KEY"; else -> "Approve on your KEY" }
+            failed != null -> when (purpose) { Purpose.PasskeyCreate -> "No passkey made"; Purpose.SavePassword -> "Not saved"; Purpose.Code -> "No code filled"; else -> "Not signed in" }
+            phase == 2 -> when (purpose) { Purpose.PasskeyCreate -> "Passkey made"; Purpose.SavePassword -> "Saved on your KEY"; Purpose.Code -> "Code filled"; else -> "Signed in" }
+            phase == 1 -> when (purpose) { Purpose.Password -> "Choose the login on your KEY"; Purpose.SavePassword -> "Hold ENTER on your KEY"; Purpose.Code -> "Choose the code on your KEY"; else -> "Approve on your KEY" }
             else -> "Connecting to your KEY"
         }
-        val label = when (purpose) { Purpose.PasskeyCreate -> "MAKING A PASSKEY FOR"; Purpose.SavePassword -> "SAVING A PASSWORD FOR"; else -> "SIGNING IN TO" }
+        val label = when (purpose) { Purpose.PasskeyCreate -> "MAKING A PASSKEY FOR"; Purpose.SavePassword -> "SAVING A PASSWORD FOR"; Purpose.Code -> "ONE-TIME CODE FOR"; else -> "SIGNING IN TO" }
         val second = when (purpose) {
             Purpose.Password -> "Pick the login on the KEY, press ENTER"
             Purpose.PasskeySignIn -> "Check the site on the KEY, press to sign in"
             Purpose.PasskeyCreate -> "Check the site on the KEY, press to make it"
             Purpose.SavePassword -> if (change) "CHANGE ENTRY on the KEY: hold ENTER" else "NEW ENTRY on the KEY: hold ENTER"
+            Purpose.Code -> "Pick the code on the KEY, press ENTER"
         }
         val who = caller.ifEmpty { "The app" }
         val third = when (purpose) {
             Purpose.PasskeyCreate -> "The site saves your passkey"
             Purpose.SavePassword -> if (change) "The old password is kept as an (old) copy" else "Favilla offers it at your next sign-in"
+            Purpose.Code -> "The phone fills in the code"
             else -> "$who signs you in"
         }
         Column(Modifier.fillMaxSize().background(c.bg).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -400,6 +420,7 @@ class SheetActivity : ComponentActivity() {
                         Purpose.PasskeySignIn -> "The KEY shows the site. Press ENTER there to sign in."
                         Purpose.PasskeyCreate -> "The KEY shows the site. Press ENTER there to make the passkey."
                         Purpose.SavePassword -> "The KEY shows the entry. Hold ENTER there to save it."
+                        Purpose.Code -> "The KEY shows the code for this site. Press ENTER there."
                     },
                     style = Brand.small, color = c.grey,
                 )
