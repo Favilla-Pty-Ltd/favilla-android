@@ -69,18 +69,34 @@ class BleLink(private val ctx: Context, private val log: (String) -> Unit = {}) 
 
         class Found(val device: BluetoothDevice, val name: String, val rssi: Int)
 
-        /** Scan for KEYs by the Favilla service. Returns the callback to hand to stopScan. */
-        fun startScan(ctx: Context, onFound: (Found) -> Unit): ScanCallback {
+        /** The keyboard service. With its Bluetooth set to "App and keyboard" the KEY advertises this one, not its own. */
+        val HID: UUID = UUID.fromString("00001812-0000-1000-8000-00805f9b34fb")
+
+        /**
+         * Scan for KEYs: by the Favilla service ("App only", always advertised) or by the keyboard service ("App and
+         * keyboard", 15 s after a press and while PAIR A PHONE is open), as the iPhone app does. A keyboard is listed
+         * only if its name is a KEY's. Returns the callback to hand to stopScan.
+         */
+        fun startScan(ctx: Context, log: (String) -> Unit = {}, onFailed: (String) -> Unit = {}, onFound: (Found) -> Unit): ScanCallback {
             val a = ready(ctx)
+            val seen = HashSet<String>()
             val cb = object : ScanCallback() {
                 override fun onScanResult(callbackType: Int, result: ScanResult) {
-                    val name = result.scanRecord?.deviceName ?: result.device.name ?: "Favilla KEY"
-                    onFound(Found(result.device, name, result.rssi))
+                    val named = result.scanRecord?.deviceName ?: result.device.name
+                    val own = result.scanRecord?.serviceUuids?.contains(ParcelUuid(SERVICE)) == true
+                    if (!own && named?.startsWith("Favilla") != true) return       // someone's keyboard, not a KEY
+                    if (seen.add(result.device.address)) log("search: found " + (named ?: "a KEY") + (if (own) "" else " (keyboard service)") + ", " + result.rssi + " dBm")
+                    onFound(Found(result.device, named ?: "Favilla KEY", result.rssi))
+                }
+                override fun onScanFailed(errorCode: Int) {
+                    log("search: the phone refused the scan (error $errorCode)")
+                    onFailed("This phone would not search for the KEY (Bluetooth scan error $errorCode). Turn the phone's Bluetooth off and on, then try again.")
                 }
             }
-            val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE)).build()
+            val filters = listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE)).build(), ScanFilter.Builder().setServiceUuid(ParcelUuid(HID)).build())
             val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-            a.bluetoothLeScanner?.startScan(listOf(filter), settings, cb) ?: throw KeyFailure(BLUETOOTH_OFF)
+            a.bluetoothLeScanner?.startScan(filters, settings, cb) ?: throw KeyFailure(BLUETOOTH_OFF)
+            log("search: looking for a KEY (its own service, or its keyboard service)")
             return cb
         }
 

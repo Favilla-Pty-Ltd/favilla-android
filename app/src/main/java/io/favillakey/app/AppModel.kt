@@ -200,7 +200,7 @@ class AppModel(private val ctx: Context) {
         stopSearch()
         found.clear(); pairError = null
         try {
-            scan = BleLink.startScan(ctx) { f ->
+            scan = BleLink.startScan(ctx, log = { KeyClient.log(it) }, onFailed = { scope.launch { pairError = it } }) { f ->
                 scope.launch {
                     val i = found.indexOfFirst { it.address == f.device.address }
                     val k = FoundKey(f, f.name, f.rssi)

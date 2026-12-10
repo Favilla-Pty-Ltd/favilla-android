@@ -78,6 +78,7 @@ fun PairScreen(m: AppModel) {
                         Spinner(20.dp)
                         Text(if (m.found.isEmpty()) "Looking for KEYs nearby" else "Tap your KEY", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
                     }
+                    if (m.found.isEmpty()) Text("Nothing yet? The KEY needs its Bluetooth on (App only, or App and keyboard) and PAIR A PHONE open on its screen.", style = Brand.small, color = c.grey, modifier = Modifier.padding(bottom = 10.dp))
                     for (k in m.found) {
                         Row(
                             Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, c.brass.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
