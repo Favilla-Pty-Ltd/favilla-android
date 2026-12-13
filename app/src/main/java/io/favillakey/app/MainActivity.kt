@@ -353,6 +353,21 @@ fun SettingsScreen(m: AppModel, providerOn: Boolean, openProviderSettings: () ->
                     Text("Link: " + NostrLink.state, style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 8.dp))
                 }
             }
+            SectionLabel("Vault backup", Modifier.padding(top = 10.dp))
+            Card {
+                Text("Back up to your relay", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+                Text(
+                    "In Bluetooth mode the KEY backs up its passkeys and passwords through this phone. The KEY signs the backup and checks a restore; this phone only carries it to the vault relay and sees ciphertext.",
+                    style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp, bottom = 14.dp),
+                )
+                BrandButton(if (m.loading != null) "WORKING" else "BACK UP NOW", enabled = !m.busy) { m.vaultBackup() }
+                Spacer(Modifier.height(10.dp))
+                BrandButton("RESTORE FROM THE RELAY", filled = false, enabled = !m.busy) { m.vaultRestore() }
+                m.loading?.let { Text(it, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 12.dp)) }
+                m.asking?.let { Spacer(Modifier.height(10.dp)); AskingCard(it) }
+                Messages(m, Modifier.padding(top = 12.dp))
+                Text("Needs the KEY in NOSTR Bluetooth mode and this app paired.", style = Brand.small, color = c.faint, modifier = Modifier.padding(top = 12.dp))
+            }
             SectionLabel("Passwords and passkeys", Modifier.padding(top = 10.dp))
             Card(padding = 0.dp) {
                 ListRow(

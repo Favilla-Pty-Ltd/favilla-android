@@ -287,6 +287,27 @@ class AppModel(private val ctx: Context) {
         readList(ch)
     }
 
+    /** Back up the vault to the relay through the phone (KEY in NOSTR Bluetooth
+     *  mode). The phone only carries ciphertext. Mirrors the iPhone app. */
+    fun vaultBackup() = run("Backing up the vault") { ch, _ ->
+        when (val r = VaultRun.backup(ch, { KeyClient.log(it) }, { loading = it })) {
+            is VaultOutcome.BackedUp -> notice = "Backed up. The relay holds ${r.records} record" + (if (r.records == 1) "." else "s.")
+            is VaultOutcome.Failed -> throw KeyFailure(r.why)
+            else -> {}
+        }
+    }
+
+    /** Restore the vault from the relay's copy (merge into the KEY). */
+    fun vaultRestore() = run("Restoring the vault") { ch, _ ->
+        when (val r = VaultRun.restoreOnly(ch, { KeyClient.log(it) }, { loading = it })) {
+            is VaultOutcome.Restored -> notice =
+                if (r.result == 11) "The relay has no backup for this KEY yet."
+                else "Restored: ${r.added} added, ${r.removed} removed."
+            is VaultOutcome.Failed -> throw KeyFailure(r.why)
+            else -> {}
+        }
+    }
+
     fun tidy() = run("Asking the KEY") { ch, hello ->
         vaultOnly(hello)
         val r = onKey(ch, "Hold ENTER on the KEY to tidy the extra copies", AppChannel.C_DUP_TIDY, ByteArray(0), AppChannel::dupTidyAck)
