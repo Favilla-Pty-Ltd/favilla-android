@@ -208,6 +208,52 @@ class AppModel(private val ctx: Context) {
         }
     }
 
+    /** Edit an existing login (PW_SAVE carrying the id). */
+    fun editLogin(e: AppChannel.ListEntry, site: String, user: String, pass: String, note: String) {
+        val id = e.id ?: run { error = "This entry has no id: the KEY needs newer firmware."; return }
+        val body = try { AppChannel.pwSaveBody(id, site.trim(), user.trim(), pass, note) } catch (ex: AppChannel.PwFieldProblem) { error = ex.text; return }
+        run("Asking the KEY") { ch, hello ->
+            vaultOnly(hello)
+            onKey(ch, "Hold ENTER on the KEY to save the change to ${site.trim()}", AppChannel.C_PW_SAVE, body, AppChannel::pwStatusText)
+            open = null; made = ""
+            notice = "Change saved on your KEY."
+            readList(ch)
+        }
+    }
+
+    /** Add or remove one of a login's other websites (PW_ALSO, issue #109). */
+    fun also(add: Boolean, e: AppChannel.ListEntry, website: String) = run("Asking the KEY") { ch, hello ->
+        vaultOnly(hello)
+        val id = e.id ?: throw KeyFailure(AppChannel.pwAlsoAck(0x07, add))
+        val w = website.trim()
+        if (w.isEmpty()) throw KeyFailure("Type a website address first.")
+        if (add) {
+            io.favillakey.protocol.Sites.covering(listOf(e.site) + (e.websites ?: emptyList()), w)?.let {
+                throw KeyFailure(AppChannel.pwAlsoCovered(it, io.favillakey.protocol.Sites.family(w)))
+            }
+            if ((e.websites?.size ?: 0) >= 8) throw KeyFailure(AppChannel.pwAlsoAck(0x12, true))
+        }
+        val body = AppChannel.pwAlsoBody(add, id, w) ?: throw KeyFailure(AppChannel.pwAlsoAck(0x07, add))
+        onKey(ch,
+            if (add) "On the KEY it shows ADD WEBSITE with this login and the address. Hold ENTER there."
+            else "On the KEY it shows REMOVE WEBSITE with this login and the address. Hold ENTER there.",
+            AppChannel.C_PW_ALSO, body) { st -> AppChannel.pwAlsoAck(st, add) }
+        notice = if (add) "Website added." else "Website removed."
+        readList(ch)
+    }
+
+    /** Join two logins into one account (PW_MERGE, a 2 s hold on the KEY). */
+    fun merge(keep: AppChannel.ListEntry, other: AppChannel.ListEntry) = run("Asking the KEY") { ch, hello ->
+        vaultOnly(hello)
+        val k = keep.id; val o = other.id
+        val body = if (k != null && o != null) AppChannel.pwMergeBody(k, o) else null
+        if (body == null) throw KeyFailure("The KEY can't join these two.")
+        onKey(ch, "On the KEY it shows SAME ACCOUNT? with ${keep.site} and ${other.site}. Hold ENTER there for 2 seconds.",
+            AppChannel.C_PW_MERGE, body, AppChannel::pwMergeAck)
+        notice = "Joined as one account."
+        readList(ch)
+    }
+
     fun tidy() = run("Asking the KEY") { ch, hello ->
         vaultOnly(hello)
         val r = onKey(ch, "Hold ENTER on the KEY to tidy the extra copies", AppChannel.C_DUP_TIDY, ByteArray(0), AppChannel::dupTidyAck)

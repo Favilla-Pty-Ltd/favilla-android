@@ -270,6 +270,8 @@ fun AccountPage(m: AppModel, r: Accounts.Row) {
     val e = r.login
     val h = e?.health
     var sure by remember(r.site, r.user) { mutableStateOf(false) }
+    var editing by remember(r.site, r.user) { mutableStateOf(false) }
+    var newWebsite by remember(r.site, r.user) { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
         Row(Modifier.padding(vertical = 14.dp)) {
             Text("Close", style = Brand.font(15, FontWeight.SemiBold), color = c.brass,
@@ -284,6 +286,34 @@ fun AccountPage(m: AppModel, r: Accounts.Row) {
             }
         }
         Spacer(Modifier.height(18.dp))
+        if (e != null && editing) {
+            var site by remember(r.site, r.user) { mutableStateOf(e.site) }
+            var user by remember(r.site, r.user) { mutableStateOf(e.user) }
+            var pass by remember(r.site, r.user) { mutableStateOf("") }
+            var note by remember(r.site, r.user) { mutableStateOf("") }
+            if (m.made.isNotEmpty() && pass != m.made) { pass = m.made }
+            SectionLabel("Edit", color = c.grey, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
+            Card {
+                Field("Site", site, { site = it }, hint = "example.com")
+                Spacer(Modifier.height(14.dp))
+                Field("Username", user, { user = it }, hint = "you@example.com")
+                Spacer(Modifier.height(14.dp))
+                Field("Password", pass, { pass = it; m.made = "" }, hint = "Leave blank to keep the current one", password = true)
+                Spacer(Modifier.height(14.dp))
+                Field("Note", note, { note = it }, hint = "Leave blank to keep the current one")
+                Spacer(Modifier.height(12.dp))
+                BrandButton("MAKE A NEW PASSWORD ON THE KEY", filled = false, enabled = !m.busy) { m.makePassword() }
+            }
+            m.loading?.let { Text(it, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 14.dp)) }
+            m.asking?.let { Spacer(Modifier.height(14.dp)); AskingCard(it) }
+            Messages(m, Modifier.padding(top = 14.dp))
+            Spacer(Modifier.height(14.dp))
+            BrandButton("SAVE THE CHANGE ON THE KEY", enabled = !m.busy && site.isNotBlank()) { m.editLogin(e, site, user, pass, note) }
+            Spacer(Modifier.height(10.dp))
+            BrandButton("CANCEL", filled = false, enabled = !m.busy) { editing = false; m.made = "" }
+            Spacer(Modifier.height(32.dp))
+            return@Column
+        }
         if (e != null) {
             BrandButton(if (m.busy) "ASKING THE KEY" else "SIGN IN ON THE SITE", enabled = !m.busy) { m.signIn(e) }
             Spacer(Modifier.height(16.dp))
@@ -325,13 +355,25 @@ fun AccountPage(m: AppModel, r: Accounts.Row) {
             Card {
                 Text(e.site, style = Brand.font(16), color = c.ink)
                 if (also == null) Text("The KEY hasn't read this login's other websites since it was unlocked.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 6.dp))
-                else for (w in also) Text(w, style = Brand.font(16), color = c.ink, modifier = Modifier.padding(top = 8.dp))
-                Text("One login covers all of these. Adding and removing websites is in the iPhone app; it comes here next.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp))
+                else for (w in also) {
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(w, style = Brand.font(16), color = c.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Remove", style = Brand.small, color = c.brass,
+                            modifier = Modifier.clickable(enabled = !m.busy) { m.also(false, e, w) }.padding(start = 12.dp, top = 4.dp, bottom = 4.dp))
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Field("Add a website", newWebsite, { newWebsite = it }, hint = "another-name.com")
+                Spacer(Modifier.height(10.dp))
+                BrandButton("ADD ON THE KEY", filled = false, enabled = !m.busy && newWebsite.isNotBlank()) { m.also(true, e, newWebsite); newWebsite = "" }
+                Text("One login covers all of these. Adding or removing a website holds ENTER on the KEY.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp))
             }
         }
         if (e != null) {
             SectionLabel("On the KEY", color = c.grey, modifier = Modifier.padding(top = 22.dp, bottom = 10.dp))
             Card(padding = 0.dp) {
+                ListRow("Edit this login", "Change the site, username, password or note") { editing = true; m.made = "" }
+                Hairline()
                 ListRow("Show this login on the KEY", "The KEY's screen shows the password") { m.showOnKey(e) }
                 if (h?.hasCode == true) { Hairline(); ListRow("Copy the one-time code", "Cleared from the clipboard in 2 minutes") { m.copyCode(e) } }
                 Hairline()
