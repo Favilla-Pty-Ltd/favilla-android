@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- The Nostr client: relays and media over the phone's own internet; the KEY on the local network over plain HTTP (the Wi-Fi route, local addresses only). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Voice sign-in: the microphone, recognised on the device. The voice never leaves the phone; only the spoken name goes to the KEY. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
 
     <!-- Browsers, so the Autofill service can check one's signing certificate against the published list before

@@ -221,6 +221,21 @@ class KeyChannel(
         }
     }
 
+    /** Voice sign-in (TYPE_LOGIN, 0x51): the spoken name to the KEY, which finds
+     *  the login and types it on the computer. Nothing of the login comes back.
+     *  Returns (typed, message). */
+    suspend fun typeLogin(name: String): Pair<Boolean, String> {
+        val ack = request(AppChannel.C_TYPE_LOGIN, AppChannel.fillBody(name), timeoutMs = 8000)
+        if (ack.rsp == AppChannel.R_ERR && ack.body.isNotEmpty()) return false to AppChannel.typeLoginAck(ack.body.u8(0))
+        if (ack.rsp != AppChannel.R_ACK || ack.body.isEmpty()) return false to "Voice sign-in needs KEY firmware 11gk or later."
+        val st = ack.body.u8(0)
+        if (st != 0x00) return false to (if (st == 0x07) "Voice sign-in needs KEY firmware 11gk or later, or the KEY couldn't read the name." else AppChannel.typeLoginAck(st))
+        val r = later(ack, 75_000)
+        if (r.rsp != AppChannel.R_LOGIN || r.body.isEmpty()) return false to "The KEY's answer couldn't be read. Try again."
+        val out = r.body.u8(0)
+        return (out == 0x01) to AppChannel.typeLoginText(out, name)
+    }
+
     suspend fun otp(site: String): String {
         val a = request(AppChannel.C_OTP, AppChannel.otpBody(site, now()), timeoutMs = 30_000)
         if (a.rsp != AppChannel.R_OTP) throw refusal(a)

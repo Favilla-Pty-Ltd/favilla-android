@@ -62,6 +62,12 @@ class MainActivity : ComponentActivity() {
         afterPermission = null
         if (got.values.all { it }) next?.invoke() else { model.error = BleLink.NOT_ALLOWED; model.pairError = BleLink.NOT_ALLOWED }
     }
+    private var afterMic: (() -> Unit)? = null
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { got ->
+        val next = afterMic
+        afterMic = null
+        if (got) next?.invoke() else model.error = "The microphone isn't allowed. Turn it on for Favilla in the phone's settings to use voice sign-in."
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -79,6 +85,10 @@ class MainActivity : ComponentActivity() {
                 afterPermission = then
                 askBluetooth.launch(arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT))
             }
+        }
+        model.withMic = { then ->
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) then()
+            else { afterMic = then; askMic.launch(Manifest.permission.RECORD_AUDIO) }
         }
         client = NostrClient(this)
         client.onPageColour = { pageColour = Color(it) }

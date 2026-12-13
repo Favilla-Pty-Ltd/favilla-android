@@ -53,3 +53,13 @@ class HealthTest {
         assertNull(AppChannel.healthParts("ABCDE", suffixes))
     }
 }
+
+class SpokenNameTest {
+    @Test fun stripsLeadersAndSpokenLetters() {
+        assertEquals("Forge PC", AppChannel.spokenName("log into Forge P.C."))
+        assertEquals("Forge PC", AppChannel.spokenName("sign in to the Forge PC"))
+        assertEquals("amazon.com", AppChannel.spokenName("open amazon.com"))
+        assertEquals("GitHub", AppChannel.spokenName("my GitHub!"))
+        org.junit.Assert.assertNull(AppChannel.spokenName("sign in to"))
+    }
+}

@@ -72,6 +72,9 @@ class AppModel(private val ctx: Context) {
     /** Set by the activity: asks for the Bluetooth permission, then runs the block if it was given. */
     var withBluetooth: ((() -> Unit) -> Unit) = { it() }
 
+    /** Set by the activity: asks for the microphone permission, then runs the block if it was given. */
+    var withMic: ((() -> Unit) -> Unit) = { it() }
+
     init {
         Store.init(ctx)
         route = Store.nostrRoute; wifiHost = Store.wifiHost
@@ -181,6 +184,32 @@ class AppModel(private val ctx: Context) {
                 error = "No browser on the phone could open ${site}."
             }
         }
+    }
+
+    /** Voice sign-in (TYPE_LOGIN): recognise the spoken site name on the device,
+     *  then have the KEY find the login and type it on the computer. Mirrors the
+     *  iPhone app; the voice never leaves the phone. */
+    fun voiceSignIn() {
+        if (demo != null) { notice = "Sample data: no KEY is asked."; return }
+        if (job?.isActive == true) return
+        withMic {
+            scope.launch {
+                loading = "Listening"; error = null; notice = null
+                val name: String? = try {
+                    AppChannel.spokenName(VoiceSignIn.listen(ctx))
+                } catch (e: VoiceSignIn.VoiceFailure) { loading = null; error = e.text; return@launch
+                } catch (e: Exception) { loading = null; error = "Voice sign-in couldn't start."; return@launch }
+                loading = null
+                if (name == null) { error = "Didn't catch a site name. Try: sign in to Forge PC."; return@launch }
+                typeLoginRun(name)
+            }
+        }
+    }
+
+    private fun typeLoginRun(name: String) = run("Asking the KEY to type $name") { ch, hello ->
+        vaultOnly(hello)
+        val (_, msg) = ch.typeLogin(name)
+        notice = msg
     }
 
     fun delete(e: AppChannel.ListEntry) = run("Asking the KEY") { ch, hello ->

@@ -582,6 +582,47 @@ object AppChannel {
         in '0'..'9' -> c - '0'; in 'A'..'F' -> c - 'A' + 10; else -> -1
     }
 
+    // ---- Voice sign-in (TYPE_LOGIN, KEY 11gk, issue #90)
+
+    /** "log into Forge PC" -> "Forge PC": the leading words off, then "the" or
+     *  "my", the dots out of spoken letters ("P.C." -> "PC"), printable ASCII,
+     *  at most 100 bytes. null when nothing is left. */
+    fun spokenName(heard: String): String? {
+        var s = heard.replace('’', '\'').replace('‘', '\'')
+        s = s.filter { it.code in 0x20..0x7E }
+        fun tidy(t: String) = t.split(' ').filter { it.isNotEmpty() }.joinToString(" ")
+        s = tidy(s)
+        fun strip(words: List<String>) {
+            val low = s.lowercase()
+            for (w in words) if (low == w || low.startsWith("$w ")) { s = tidy(s.drop(w.length)); return }
+        }
+        strip(listOf("log into", "log in to", "login to", "sign into", "sign in to", "open"))
+        strip(listOf("the", "my"))
+        s = Regex("(?<![A-Za-z0-9])([A-Za-z])\\.").replace(s) { it.groupValues[1] }
+        while (s.isNotEmpty() && s.last() in ".,!?;:") s = s.dropLast(1)
+        s = tidy(s)
+        while (s.toByteArray().size > 100) s = s.dropLast(1)
+        s = tidy(s)
+        return if (s.isEmpty()) null else s
+    }
+
+    /** TYPE_LOGIN's status at once, when it is not "on the KEY". */
+    fun typeLoginAck(st: Int): String = when (st) {
+        0x04 -> "Your KEY isn't in VAULT mode. Restart it and choose VAULT."
+        0x05 -> "Enter the VAULT PIN on the KEY first."
+        else -> statusText(st)
+    }
+
+    /** TYPE_LOGIN's outcome (the R_LOGIN byte). */
+    fun typeLoginText(st: Int, name: String): String = when (st) {
+        0x01 -> "Typed on the computer."
+        0x02 -> "Cancelled on the KEY."
+        0x03 -> "No saved login called $name."
+        0x05 -> "Enter the VAULT PIN on the KEY first."
+        0x18 -> "Plug the KEY into the computer by USB, then try again."
+        else -> "The KEY answered with a status this app doesn't know (0x%02X).".format(st)
+    }
+
     /** VAULT_INFO's answer (0xBC): [status][vault pub 32][last backup unix u32 LE]
      *  [records in it u16 LE][dirty 1][asked bits 1][relay host]. */
     class VaultInfo(val status: Int, val pubkey: ByteArray = ByteArray(0), val lastBackup: Long = 0, val records: Int = 0,
