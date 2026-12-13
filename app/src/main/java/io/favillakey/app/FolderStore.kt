@@ -127,12 +127,12 @@ class FolderStore(private val ctx: Context) {
                 return false
             }
             val fresh = SealedFolder.seal(k, p.challenges[1], answers[1])
-            if (SealedFolder.open(fresh, answers[1]) != null) saveWrap(fresh)
+            if (fresh != null && SealedFolder.open(fresh, answers[1]) != null) saveWrap(fresh)
             key = k
         } else {
             val k = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
             val w = SealedFolder.seal(k, p.challenges[0], answers[0])
-            if (SealedFolder.open(w, answers[0]) == null || !saveWrap(w)) { say("The folder could not be made on this phone.", true); return false }
+            if (w == null || SealedFolder.open(w, answers[0]) == null || !saveWrap(w)) { say("The folder could not be made on this phone.", true); return false }
             key = k
         }
         phase = Phase.OPEN
