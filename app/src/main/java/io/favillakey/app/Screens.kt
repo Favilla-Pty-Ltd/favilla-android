@@ -110,6 +110,7 @@ fun VaultScreen(m: AppModel) {
     val c = Brand.c
     val open = m.open
     if (open != null) { AccountPage(m, open); return }
+    if (m.importPlan != null) { ImportScreen(m); return }
     if (m.adding) { AddPage(m); return }
     val page = m.page
     val logins = page.logins
@@ -432,6 +433,66 @@ fun AddPage(m: AppModel) {
         Messages(m, Modifier.padding(top = 14.dp))
         Spacer(Modifier.height(16.dp))
         BrandButton("SAVE ON THE KEY", enabled = !m.busy && site.isNotBlank() && pass.isNotEmpty()) { m.save(site, user, pass) }
+        Spacer(Modifier.height(24.dp))
+        SectionLabel("Or bring passwords in", color = c.grey)
+        Spacer(Modifier.height(10.dp))
+        BrandButton("IMPORT FROM A FILE", filled = false, enabled = !m.busy) { m.onPickImport() }
+        Text("A CSV export from Bitwarden, 1Password, Apple Passwords, Chrome, Firefox or KeePassXC. The file is read on the phone; each login is sealed and saved on the KEY with one PIN.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 8.dp))
+        Spacer(Modifier.height(32.dp))
+    }
+}
+
+@Composable
+fun ImportScreen(m: AppModel) {
+    val c = Brand.c
+    val plan = m.importPlan ?: return
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+        Row(Modifier.padding(vertical = 14.dp)) {
+            Text("Close", style = Brand.font(15, FontWeight.SemiBold), color = c.brass,
+                modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50)).clickable(enabled = !m.busy) { m.cancelImport() }.padding(horizontal = 18.dp, vertical = 12.dp))
+        }
+        Text("Import from ${plan.source}", style = Brand.headline, color = c.ink)
+        val phase = m.importPhase
+        when (phase) {
+            null -> {
+                Text("${plan.passwords} password${if (plan.passwords == 1) "" else "s"}" +
+                    (if (plan.codes > 0) " and ${plan.codes} one-time code${if (plan.codes == 1) "" else "s"}" else "") +
+                    " ready to send to the KEY.", style = Brand.body, color = c.ink, modifier = Modifier.padding(top = 10.dp))
+                if (plan.cutNotes > 0) Text("${plan.cutNotes} note${if (plan.cutNotes == 1) " was" else "s were"} shortened to fit.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp))
+                if (plan.skipped.isNotEmpty()) {
+                    SectionLabel("Skipped (${plan.skipped.size})", color = c.grey, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
+                    Card {
+                        for (s in plan.skipped.take(40)) Text("${s.label}: ${s.why}", style = Brand.small, color = c.grey, modifier = Modifier.padding(vertical = 3.dp))
+                        if (plan.skipped.size > 40) Text("and ${plan.skipped.size - 40} more", style = Brand.small, color = c.faint, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                BrandButton("SEND TO THE KEY", enabled = !m.busy) { m.runImport() }
+                Messages(m, Modifier.padding(top = 12.dp))
+            }
+            is ImportPhase.Pin -> { Spacer(Modifier.height(18.dp)); AskingCard("Enter the VAULT PIN on the KEY, then press ENTER to open the import.") }
+            is ImportPhase.Sending -> {
+                Spacer(Modifier.height(18.dp))
+                AskingCard("Saving on the KEY: ${phase.done} of ${phase.of}. Keep the KEY close.")
+            }
+            is ImportPhase.Finished -> {
+                Text("Done", style = Brand.font(17, FontWeight.SemiBold), color = c.ink, modifier = Modifier.padding(top = 16.dp))
+                Text("${phase.saved} saved on the KEY." +
+                    (if (phase.kept.isNotEmpty()) " ${phase.kept.size} already there, kept." else ""), style = Brand.body, color = c.ink, modifier = Modifier.padding(top = 6.dp))
+                if (phase.note.isNotEmpty()) Text(phase.note, style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 6.dp))
+                if (phase.failed.isNotEmpty()) {
+                    SectionLabel("Not saved (${phase.failed.size})", color = c.grey, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
+                    Card { for (s in phase.failed.take(40)) Text("${s.label}: ${s.why}", style = Brand.small, color = c.grey, modifier = Modifier.padding(vertical = 3.dp)) }
+                }
+                Spacer(Modifier.height(18.dp))
+                BrandButton("DONE") { m.cancelImport() }
+            }
+            is ImportPhase.Failed -> {
+                Text(phase.why, style = Brand.body, color = c.danger, modifier = Modifier.padding(top = 16.dp))
+                Spacer(Modifier.height(18.dp))
+                BrandButton("CLOSE", filled = false) { m.cancelImport() }
+            }
+        }
         Spacer(Modifier.height(32.dp))
     }
 }

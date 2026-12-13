@@ -75,6 +75,14 @@ class AppModel(private val ctx: Context) {
     /** Set by the activity: asks for the microphone permission, then runs the block if it was given. */
     var withMic: ((() -> Unit) -> Unit) = { it() }
 
+    /** Set by the activity: opens a file picker for a CSV export. */
+    var onPickImport: (() -> Unit) = {}
+
+    // Import
+    var importPlan by mutableStateOf<io.favillakey.protocol.VaultImport.Plan?>(null)
+    var importPhase by mutableStateOf<ImportPhase?>(null)
+    private var importStop: String? = null
+
     init {
         Store.init(ctx)
         route = Store.nostrRoute; wifiHost = Store.wifiHost
@@ -210,6 +218,31 @@ class AppModel(private val ctx: Context) {
         vaultOnly(hello)
         val (_, msg) = ch.typeLogin(name)
         notice = msg
+    }
+
+    /** Build a plan from a CSV export's text, using what's on the KEY now. */
+    fun loadImportCsv(text: String) {
+        val parsed = io.favillakey.protocol.VaultImport.rows(text)
+        if (parsed == null) { error = "That file doesn't look like a password export: no password column was found."; return }
+        val (source, rows) = parsed
+        val plan = io.favillakey.protocol.VaultImport.plan(rows, source, io.favillakey.protocol.VaultImport.OnKey(entries))
+        if (plan.items.isEmpty()) { error = "Nothing to import from that file: ${plan.skipped.size} entr${if (plan.skipped.size == 1) "y was" else "ies were"} skipped."; return }
+        importPhase = null; importStop = null; importPlan = plan
+    }
+
+    fun cancelImport() { importStop = "the import was closed"; importPlan = null; importPhase = null }
+    fun stopImport(why: String) { if (importPhase is ImportPhase.Pin || importPhase is ImportPhase.Sending) importStop = why }
+
+    /** Run the import window for the current plan. */
+    fun runImport() {
+        val plan = importPlan ?: return
+        importStop = null
+        run("Importing") { ch, hello ->
+            vaultOnly(hello)
+            val result = ImportRun.run(ch, plan.items, { importStop }) { importPhase = it }
+            importPhase = result
+            readList(ch)
+        }
     }
 
     fun delete(e: AppChannel.ListEntry) = run("Asking the KEY") { ch, hello ->

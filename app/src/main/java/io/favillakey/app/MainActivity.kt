@@ -57,6 +57,15 @@ class MainActivity : ComponentActivity() {
         fileAnswer?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
         fileAnswer = null
     }
+    private val pickImport = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        try {
+            val text = contentResolver.openInputStream(uri)?.use { String(it.readBytes(), Charsets.UTF_8) } ?: ""
+            model.loadImportCsv(text)
+        } catch (e: Exception) {
+            model.error = "That file couldn't be read."
+        }
+    }
     private val askBluetooth = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
         val next = afterPermission
         afterPermission = null
@@ -85,6 +94,10 @@ class MainActivity : ComponentActivity() {
                 afterPermission = then
                 askBluetooth.launch(arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT))
             }
+        }
+        model.onPickImport = {
+            try { pickImport.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*")) }
+            catch (e: Exception) { model.error = "No file picker on the phone." }
         }
         model.withMic = { then ->
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) then()
