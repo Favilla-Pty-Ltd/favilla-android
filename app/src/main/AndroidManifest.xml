@@ -8,6 +8,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Voice sign-in: the microphone, recognised on the device. The voice never leaves the phone; only the spoken name goes to the KEY. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- The bunker (sign for other apps) runs as a foreground service while it is on. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
 
     <!-- Browsers, so the Autofill service can check one's signing certificate against the published list before
@@ -46,6 +50,12 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <!-- The bunker: signs for other Nostr apps while it is on. -->
+        <service
+            android:name=".BunkerService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- A plain copy, for the share sheet when a sealed file is exported. -->
         <provider

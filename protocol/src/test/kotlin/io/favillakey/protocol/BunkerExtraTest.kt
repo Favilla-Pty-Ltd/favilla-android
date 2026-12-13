@@ -31,3 +31,38 @@ class BunkerExtraTest {
         assertNull(Bunker.kindOf("""["OK","id",true]"""))
     }
 }
+
+class BunkerServeTest {
+    private fun ack(rsp: Int, body: ByteArray) = AppChannel.Answer(rsp, 0L, body)
+    // reply answer: flags, count, then [len u16][msg]
+    private fun reply(more: Boolean, msgs: List<String>): ByteArray {
+        var b = byteArrayOf((if (more) 1 else 0).toByte(), msgs.size.toByte())
+        for (m in msgs) { val x = m.toByteArray(); b += byteArrayOf((x.size and 0xFF).toByte(), (x.size shr 8).toByte()) + x }
+        return b
+    }
+    @Test fun servesOneRequest() = kotlinx.coroutines.runBlocking {
+        val published = ArrayList<String>()
+        val o = Bunker.serve(
+            listOf("id1" to byteArrayOf(1,2,3)),
+            caller = { _, _ -> ack(0xB9, reply(false, listOf("""["EVENT",{"kind":24133}]"""))) },
+            publish = { msgs -> published.addAll(msgs); msgs.size },
+            deadlineMs = System.currentTimeMillis() + 5000,
+        )
+        org.junit.Assert.assertEquals(1, o.taken)
+        org.junit.Assert.assertEquals(1, o.replies)
+        org.junit.Assert.assertEquals(1, o.sent)
+        org.junit.Assert.assertFalse(o.waiting)
+        org.junit.Assert.assertEquals(1, published.size)
+    }
+    @Test fun busyRequestWaits() = kotlinx.coroutines.runBlocking {
+        var calls = 0
+        val o = Bunker.serve(
+            listOf("id1" to byteArrayOf(9)),
+            caller = { cmd, _ -> calls++; if (calls == 1) ack(0xBF, byteArrayOf(0x06)) else ack(0xB9, reply(false, emptyList())) },
+            publish = { it.size },
+            deadlineMs = System.currentTimeMillis() + 5000,
+        )
+        // First call S_BUSY -> held in later; once the KEY is free it is retried and taken.
+        org.junit.Assert.assertEquals(1, o.taken)
+    }
+}

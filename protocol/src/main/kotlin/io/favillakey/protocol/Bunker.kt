@@ -4,6 +4,8 @@
 // the decoder and its vectors are here so both apps read the same bytes.
 package io.favillakey.protocol
 
+import kotlinx.coroutines.delay
+
 object Bunker {
     /** A request the KEY took and dropped without a reply (KEY 11gj). id: the first 8 bytes of the request event's id. */
     data class Drop(val id: String, val reason: Int) {
@@ -117,5 +119,77 @@ object Bunker {
         var num = ""
         while (j < message.length && message[j].isDigit()) { num += message[j]; j++ }
         return num.toIntOrNull()
+    }
+
+    // ---- Serving requests through the KEY (the twin of iPhone Bunker.serve)
+
+    const val S_BUSY = 0x06
+    const val S_BAD_REQUEST = 0x07
+    const val R_NIP46 = AppChannel.R_NIP46
+
+    class Outcome {
+        var taken = 0; var sent = 0; var replies = 0; var waiting = false; var error: String? = null
+        var later: List<Pair<String, ByteArray>> = emptyList()
+    }
+
+    /** decodeReplies, or a message when the KEY's answer can't be used. */
+    private fun repliesOf(a: AppChannel.Answer): Pair<Replies?, String?> {
+        if (a.rsp == R_NIP46) { val r = decodeReplies(a.body); return if (r != null) r to null else null to "The KEY's answer couldn't be read (type b9, ${a.body.size} bytes). Its replies were not published." }
+        if (a.rsp == AppChannel.R_ERR) return null to refusal(a.body.firstOrNull()?.toInt()?.and(0xFF) ?: 0xFF)
+        return null to "The KEY answered type %02x (needs the bunker drop).".format(a.rsp)
+    }
+
+    /** Hand each request to the KEY, publish its replies, and poll while the KEY
+     *  says more is coming, until [deadlineMs] (System.currentTimeMillis). The
+     *  KEY call and the relay publish are injected so this is tested on Linux. */
+    suspend fun serve(
+        reqs: List<Pair<String, ByteArray>>,
+        caller: suspend (Int, ByteArray) -> AppChannel.Answer,
+        publish: suspend (List<String>) -> Int,
+        deadlineMs: Long,
+        poll: Boolean = false,
+        seen: (List<String>) -> Unit = {},
+        log: (String) -> Unit = {},
+    ): Outcome {
+        val o = Outcome()
+        var more = poll
+        fun left() = deadlineMs - System.currentTimeMillis()
+        suspend fun take(a: AppChannel.Answer): Boolean {
+            val (r, err) = repliesOf(a)
+            if (r == null) { o.error = err; return false }
+            more = r.more
+            o.replies += r.messages.size
+            for (d in r.drops) log("request ${d.id.take(16)} dropped by the KEY: ${d.text}")
+            if (r.messages.isNotEmpty()) {
+                val n = publish(r.messages)
+                o.sent += n
+                log("published ${r.messages.size} repl${if (r.messages.size == 1) "y" else "ies"}, $n accepted")
+            }
+            return true
+        }
+        var pending = reqs
+        while (true) {
+            o.later = emptyList()
+            loop@ for (i in pending.indices) {
+                val (id, ev) = pending[i]
+                if (ev.size > 32_768) { log("request ${id.take(16)} too large, skipped"); seen(listOf(id)); continue }
+                val a = try { caller(AppChannel.C_NIP46, ev) } catch (e: Exception) { o.error = e.message ?: "error"; break@loop }
+                val st = if (a.rsp == AppChannel.R_ERR) a.body.firstOrNull()?.toInt()?.and(0xFF) else null
+                if (st == S_BUSY) { o.later = pending.subList(i, pending.size).toList(); more = true; log("KEY busy: ${o.later.size} wait"); break@loop }
+                if (st == S_BAD_REQUEST) { seen(listOf(id)); log("request ${id.take(16)} refused as unreadable"); continue }
+                if (!take(a)) break@loop
+                seen(listOf(id)); o.taken++
+                log("request ${id.take(16)} taken by the KEY")
+            }
+            while (more && o.error == null && left() > 600) {
+                delay(250)
+                val a = try { caller(AppChannel.C_NIP46_POLL, ByteArray(0)) } catch (e: Exception) { o.error = e.message ?: "error"; break }
+                if (!take(a)) break
+            }
+            if (o.later.isEmpty() || more || o.error != null || left() <= 2000) break
+            pending = o.later
+        }
+        o.waiting = more && o.error == null
+        return o
     }
 }

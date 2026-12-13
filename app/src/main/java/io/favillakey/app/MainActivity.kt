@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import android.view.ViewGroup
 import android.webkit.ValueCallback
@@ -458,6 +459,21 @@ fun SettingsScreen(m: AppModel, providerOn: Boolean, openProviderSettings: () ->
                 } else {
                     Text("Link: " + NostrLink.state, style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 8.dp))
                 }
+            }
+            SectionLabel("Sign for other apps", Modifier.padding(top = 10.dp))
+            Card {
+                var bunker by remember { mutableStateOf(Store.bunkerOn) }
+                Text("The bunker (NIP-46)", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+                Text(
+                    "Other Nostr apps can ask your KEY to sign, through a relay. This phone carries the request to the KEY, which approves and signs in its NOSTR door; the phone never holds your Nostr key. It runs as a background service and holds the KEY's Bluetooth link while it is on.",
+                    style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp, bottom = 14.dp),
+                )
+                BrandButton(if (bunker) "TURN OFF" else "TURN ON", filled = !bunker) {
+                    if (bunker) { BunkerService.stop(ctx); bunker = false }
+                    else { BunkerService.start(ctx); bunker = true }
+                }
+                Text(if (bunker) "On. Keep the KEY in NOSTR Bluetooth mode and nearby." else "Off.", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 10.dp))
+                Text("Not run against a KEY yet. The KEY's Bluetooth wake nudge and background push aren't wired, so it serves requests while the app has been open.", style = Brand.small, color = c.faint, modifier = Modifier.padding(top = 8.dp))
             }
             SectionLabel("Vault backup", Modifier.padding(top = 10.dp))
             Card {

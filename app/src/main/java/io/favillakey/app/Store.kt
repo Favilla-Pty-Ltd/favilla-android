@@ -135,6 +135,11 @@ object Store : CounterStore {
         get() = prefs.getString("wifiHost", null) ?: ""
         set(v) { prefs.edit().putString("wifiHost", v.trim()).apply() }
 
+    /** Bunker (sign for other apps) on. Off by default. */
+    var bunkerOn: Boolean
+        get() = prefs.getBoolean("bunkerOn", false)
+        set(v) { prefs.edit().putBoolean("bunkerOn", v).apply() }
+
     /** After an app pairing the client enrols afresh with this KEY: its device pairing is cleared before its next load. */
     var clientReset: Boolean
         get() = prefs.getBoolean("clientReset", false)
