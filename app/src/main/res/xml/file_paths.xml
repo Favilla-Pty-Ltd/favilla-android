@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Plain copies exported from the sealed folder, for the share sheet only. -->
+    <cache-path name="sealed_export" path="SealedExport/" />
+</paths>

@@ -78,6 +78,16 @@ class AppModel(private val ctx: Context) {
     /** Set by the activity: opens a file picker for a CSV export. */
     var onPickImport: (() -> Unit) = {}
 
+    /** Set by the activity: opens a file picker for files to seal into the folder. */
+    var onPickFolderFiles: (() -> Unit) = {}
+    /** Set by the activity: hands a plain export copy to the share sheet. */
+    var onShareFiles: ((List<android.net.Uri>) -> Unit) = {}
+
+    // The sealed folder
+    val folder = FolderStore(ctx)
+    var folderShown by mutableStateOf(false)
+    var pendingShare by mutableStateOf<android.net.Uri?>(null)
+
     // Import
     var importPlan by mutableStateOf<io.favillakey.protocol.VaultImport.Plan?>(null)
     var importPhase by mutableStateOf<ImportPhase?>(null)
@@ -243,6 +253,45 @@ class AppModel(private val ctx: Context) {
             importPhase = result
             readList(ch)
         }
+    }
+
+    // ---- sealed folder
+
+    fun openFolder() { folderShown = true; folder.lockIfIdle() }
+    fun closeFolder() { folderShown = false; folder.lock(); folder.cleanExports(); pendingShare = null }
+
+    /** Ask the KEY (VAULT PIN in, ENTER pressed) and open or make the folder. */
+    fun folderUnlock() {
+        val p = folder.begin()
+        run("Asking the KEY") { ch, hello ->
+            try {
+                vaultOnly(hello)
+                val answers = ch.folderOpen(p.challenges) { asking = "Press ENTER on the KEY to open the sealed folder" }
+                if (folder.finish(p, answers)) sealPendingShare()
+            } catch (e: KeyFailure) { folder.failed(e.text) }
+        }
+    }
+
+    fun sealFolderFiles(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
+        scope.launch { folder.add(uris) }
+    }
+
+    /** A file shared into Favilla: seal it if the folder is open, else remember it. */
+    fun onShared(uri: android.net.Uri) {
+        pendingShare = uri
+        screen = Screen.Vault
+        folderShown = true
+        if (folder.phase == FolderStore.Phase.OPEN) sealPendingShare()
+    }
+    private fun sealPendingShare() {
+        val u = pendingShare ?: return
+        pendingShare = null
+        scope.launch { folder.add(listOf(u)) }
+    }
+
+    fun shareExport(item: FolderStore.Item) {
+        scope.launch { folder.export(item)?.let { onShareFiles(listOf(it)) } }
     }
 
     fun delete(e: AppChannel.ListEntry) = run("Asking the KEY") { ch, hello ->

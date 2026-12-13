@@ -66,6 +66,9 @@ class MainActivity : ComponentActivity() {
             model.error = "That file couldn't be read."
         }
     }
+    private val pickFolderFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (!uris.isNullOrEmpty()) model.sealFolderFiles(uris)
+    }
     private val askBluetooth = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
         val next = afterPermission
         afterPermission = null
@@ -99,6 +102,20 @@ class MainActivity : ComponentActivity() {
             try { pickImport.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*")) }
             catch (e: Exception) { model.error = "No file picker on the phone." }
         }
+        model.onPickFolderFiles = {
+            try { pickFolderFiles.launch(arrayOf("*/*")) }
+            catch (e: Exception) { model.folder.failed("No file picker on the phone.") }
+        }
+        model.onShareFiles = { uris ->
+            if (uris.isNotEmpty()) {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = contentResolver.getType(uris[0]) ?: "application/octet-stream"
+                    putExtra(Intent.EXTRA_STREAM, uris[0])
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                try { startActivity(Intent.createChooser(send, "Share")) } catch (e: Exception) { model.folder.failed("Nothing on the phone can open this file.") }
+            }
+        }
         model.withMic = { then ->
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) then()
             else { afterMic = then; askMic.launch(Manifest.permission.RECORD_AUDIO) }
@@ -127,8 +144,9 @@ class MainActivity : ComponentActivity() {
                         Screen.Settings -> SettingsScreen(model, providerOn = providerOn(), openProviderSettings = ::openProviderSettings)
                     }
                 }
-                BackHandler(enabled = model.screen != Screen.Home || model.open != null || model.adding) {
+                BackHandler(enabled = model.screen != Screen.Home || model.open != null || model.adding || model.folderShown) {
                     when {
+                        model.folderShown -> model.closeFolder()
                         model.open != null -> model.open = null
                         model.adding -> model.adding = false
                         else -> model.go(Screen.Home)
@@ -136,12 +154,27 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        handleShare(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (::model.isInitialized) handleShare(intent)
+    }
+
+    private fun handleShare(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val uri = if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+                  else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        if (uri != null) model.onShared(uri)
     }
 
     override fun onStop() {
         super.onStop()
         if (::model.isInitialized) {
             model.stopSearch()
+            model.folder.lock()
             // Out of sight: the client's Bluetooth link is let go; its next call dials again.
             model.scope.launch { NostrLink.close() }
         }

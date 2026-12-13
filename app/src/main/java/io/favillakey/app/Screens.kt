@@ -111,6 +111,7 @@ fun VaultScreen(m: AppModel) {
     val open = m.open
     if (open != null) { AccountPage(m, open); return }
     if (m.importPlan != null) { ImportScreen(m); return }
+    if (m.folderShown) { FolderScreen(m); return }
     if (m.adding) { AddPage(m); return }
     val page = m.page
     val logins = page.logins
@@ -176,9 +177,17 @@ fun VaultScreen(m: AppModel) {
                     }
                 }
             }
+            SectionLabel("Files", color = c.grey, modifier = Modifier.padding(top = 10.dp))
+            Card(padding = 0.dp) {
+                ListRow("Sealed folder", when (m.folder.phase) {
+                    FolderStore.Phase.ABSENT -> "Keep files, PDFs and photos encrypted, opened by your KEY"
+                    FolderStore.Phase.LOCKED -> "${m.folder.sealedCount} sealed file${if (m.folder.sealedCount == 1) "" else "s"}, locked"
+                    FolderStore.Phase.OPEN -> "Open"
+                }) { m.openFolder() }
+            }
             Text(
                 "Health is scored on the KEY when a password is saved or imported. The list is read over the app's locked channel; no password leaves the KEY to be shown here.",
-                style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp, bottom = 28.dp),
+                style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 14.dp, bottom = 28.dp),
             )
         }
     }

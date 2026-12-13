@@ -7,6 +7,7 @@
 package io.favillakey.protocol
 
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.sync.Mutex
@@ -234,6 +235,35 @@ class KeyChannel(
         if (r.rsp != AppChannel.R_LOGIN || r.body.isEmpty()) return false to "The KEY's answer couldn't be read. Try again."
         val out = r.body.u8(0)
         return (out == 0x01) to AppChannel.typeLoginText(out, name)
+    }
+
+    /** FOLDER_OPEN over Bluetooth: send the challenges, then poll for the KEY's
+     *  answers once the owner presses ENTER (VAULT PIN in). Returns the answers,
+     *  or throws. Mirrors the iPhone app's folderAnswers. */
+    suspend fun folderOpen(challenges: List<ByteArray>, onAsking: () -> Unit = {}): List<ByteArray> {
+        val body = SealedFolder.openBody(challenges) ?: throw KeyFailure("The folder's challenge is damaged.")
+        val a = request(SealedFolder.C_OPEN, body, timeoutMs = 8000)
+        val st = a.body.firstOrNull()?.toInt()?.and(0xFF) ?: 0xFF
+        if (a.rsp == AppChannel.R_ERR && st == 0x07) throw KeyFailure("This KEY's firmware has no sealed folder yet. It needs KEY 11ic or later, with G0 v28.")
+        if (st != 0x00) throw KeyFailure(if (a.rsp == AppChannel.R_ERR) AppChannel.statusText(st) else SealedFolder.openStatusText(st))
+        onAsking()
+        for (i in 0 until 165) {
+            delay(1000)
+            val r = request(SealedFolder.C_RESULT, ByteArray(0), timeoutMs = 6000)
+            val res = (if (r.rsp == SealedFolder.R_RESULT) SealedFolder.parseResult(r.body) else null)
+                ?: throw KeyFailure("The KEY's answer couldn't be read.")
+            when (res) {
+                is SealedFolder.Outcome.Asking -> continue
+                is SealedFolder.Outcome.Done -> {
+                    if (res.answers.size != challenges.size) throw KeyFailure("The KEY answered for a different number of challenges.")
+                    return res.answers
+                }
+                is SealedFolder.Outcome.Refused -> throw KeyFailure("Not opened: DECLINE was pressed on the KEY, or the KEY locked.")
+                is SealedFolder.Outcome.TimedOut -> throw KeyFailure("Not opened: the KEY stopped waiting for ENTER.")
+                is SealedFolder.Outcome.Nothing -> throw KeyFailure("The KEY has no answer waiting. Try again.")
+            }
+        }
+        throw KeyFailure("The KEY did not answer in time.")
     }
 
     suspend fun otp(site: String): String {
