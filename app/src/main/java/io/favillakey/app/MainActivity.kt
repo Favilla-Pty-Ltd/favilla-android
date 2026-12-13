@@ -462,6 +462,7 @@ fun SettingsScreen(m: AppModel, providerOn: Boolean, openProviderSettings: () ->
             }
             SectionLabel("Sign for other apps", Modifier.padding(top = 10.dp))
             Card {
+                val bunkerCtx = androidx.compose.ui.platform.LocalContext.current
                 var bunker by remember { mutableStateOf(Store.bunkerOn) }
                 Text("The bunker (NIP-46)", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
                 Text(
@@ -469,8 +470,8 @@ fun SettingsScreen(m: AppModel, providerOn: Boolean, openProviderSettings: () ->
                     style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp, bottom = 14.dp),
                 )
                 BrandButton(if (bunker) "TURN OFF" else "TURN ON", filled = !bunker) {
-                    if (bunker) { BunkerService.stop(ctx); bunker = false }
-                    else { BunkerService.start(ctx); bunker = true }
+                    if (bunker) { BunkerService.stop(bunkerCtx); bunker = false }
+                    else { BunkerService.start(bunkerCtx); bunker = true }
                 }
                 Text(if (bunker) "On. Keep the KEY in NOSTR Bluetooth mode and nearby." else "Off.", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 10.dp))
                 Text("Not run against a KEY yet. The KEY's Bluetooth wake nudge and background push aren't wired, so it serves requests while the app has been open.", style = Brand.small, color = c.faint, modifier = Modifier.padding(top = 8.dp))
