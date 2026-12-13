@@ -515,6 +515,73 @@ object AppChannel {
         return HealthPage(b.u8(1) or (b.u8(2) shl 8), out)
     }
 
+    // ---- Breach check (HEALTH, k-anonymity against Have I Been Pwned)
+
+    /** A bucket over HEALTH_PART suffixes goes in parts, bit 15 of n (more) set
+     *  on all but the last (issue #32). A bucket under HEALTH_MIN is never sent,
+     *  so the KEY never records "clean" from a short or failed fetch (#73). */
+    const val HEALTH_PART = 1000
+    const val HEALTH_MIN = 100
+    const val hibpUnreached = "Couldn't reach Have I Been Pwned, nothing was checked."
+
+    /** Keep the suffixes seen at least once; count 0 lines are Add-Padding. */
+    fun parseHibp(text: String): Pair<List<String>, Int> {
+        val lines = text.split('\n', '\r').filter { it.isNotBlank() }
+        val kept = lines.mapNotNull { line ->
+            val parts = line.split(':')
+            if (parts.size != 2) return@mapNotNull null
+            val n = parts[1].trim().toIntOrNull() ?: return@mapNotNull null
+            if (n <= 0) return@mapNotNull null
+            val sfx = parts[0].trim().uppercase()
+            if (sfx.length == 35 && sfx.all { it in '0'..'9' || it in 'A'..'F' }) sfx else null
+        }
+        return kept to lines.size
+    }
+
+    /** The HEALTH bodies for one whole bucket, in parts of HEALTH_PART. null for
+     *  a bucket under HEALTH_MIN suffixes, or one that will not pack. */
+    fun healthParts(prefix: String, suffixes: List<String>): List<ByteArray>? {
+        if (suffixes.size < HEALTH_MIN) return null
+        val out = ArrayList<ByteArray>(); var sent = 0
+        while (sent < suffixes.size) {
+            val end = minOf(sent + HEALTH_PART, suffixes.size)
+            val body = healthBody(prefix, suffixes.subList(sent, end), end < suffixes.size) ?: return null
+            out.add(body); sent = end
+        }
+        return out
+    }
+
+    fun healthBody(prefix: String, suffixes: List<String>, more: Boolean = false): ByteArray? {
+        if (prefix.length != 5 || suffixes.size > HEALTH_PART) return null
+        val p = packHex(prefix + "0") ?: return null
+        var d = p
+        val n = suffixes.size or (if (more) 0x8000 else 0)
+        d += byteArrayOf((n and 0xFF).toByte(), (n shr 8).toByte())
+        for (s in suffixes) {
+            if (s.length != 35) return null
+            val x = packHex(s + "0") ?: return null
+            d += x
+        }
+        return d
+    }
+
+    /** Pack an even-length hex string, high nibble first. null on a bad digit. */
+    fun packHex(s: String): ByteArray? {
+        val c = s.uppercase()
+        if (c.length % 2 != 0) return null
+        val out = ByteArray(c.length / 2)
+        var i = 0
+        while (i < c.length) {
+            val h = hexVal(c[i]); val l = hexVal(c[i + 1])
+            if (h < 0 || l < 0) return null
+            out[i / 2] = ((h shl 4) or l).toByte(); i += 2
+        }
+        return out
+    }
+    private fun hexVal(c: Char): Int = when (c) {
+        in '0'..'9' -> c - '0'; in 'A'..'F' -> c - 'A' + 10; else -> -1
+    }
+
     /** VAULT_INFO's answer (0xBC): [status][vault pub 32][last backup unix u32 LE]
      *  [records in it u16 LE][dirty 1][asked bits 1][relay host]. */
     class VaultInfo(val status: Int, val pubkey: ByteArray = ByteArray(0), val lastBackup: Long = 0, val records: Int = 0,

@@ -147,6 +147,9 @@ fun VaultScreen(m: AppModel) {
             val d = m.dup
             if (d != null && d.extras > 0 && m.asking == null) TidyCard(m, d)
 
+            if (m.loaded && page.logins.isNotEmpty())
+                BrandButton("CHECK BREACHES", filled = false, enabled = !m.busy) { m.checkBreaches() }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip("All", null, m.filter == 0) { m.filter = 0 }
                 FilterChip("Needs attention", health.attention.takeIf { it > 0 }, m.filter == 1) { m.filter = 1 }

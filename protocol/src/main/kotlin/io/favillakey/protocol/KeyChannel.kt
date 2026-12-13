@@ -227,6 +227,31 @@ class KeyChannel(
         try { return AppChannel.parseOtp(a.body) } catch (e: BodyStatus) { throw KeyFailure(AppChannel.fillStatusText(e.status)) }
     }
 
+    /** ASSESS: have the KEY score up to [limit] entries it has never scored
+     *  (24 per unlock). Returns opening (scoring now) and unseen (never scored),
+     *  or null when this KEY has no ASSESS (before 11ab) or it refused softly. */
+    class Assessed(val opening: Int, val unseen: Int)
+    suspend fun assess(limit: Int = 24): Assessed? {
+        val a = request(AppChannel.C_ASSESS, byteArrayOf(limit.toByte()), timeoutMs = 10_000)
+        if (a.rsp == AppChannel.R_ACK && a.body.size >= 4 && a.body.u8(0) == 0x00)
+            return Assessed(a.body.u8(1), a.body.u8(2) or (a.body.u8(3) shl 8))
+        if (a.rsp == AppChannel.R_ERR && a.body.isNotEmpty()) {
+            val st = a.body.u8(0)
+            if (st != 0x07 && st != 0x04) throw KeyFailure(AppChannel.pwStatusText(st))
+        }
+        return null
+    }
+
+    /** One HEALTH round: send a bucket body (or empty to read progress). */
+    suspend fun health(body: ByteArray = ByteArray(0)): AppChannel.HealthPage {
+        val a = request(AppChannel.C_HEALTH, body, timeoutMs = 20_000)
+        if (a.rsp == AppChannel.R_ERR && a.body.firstOrNull()?.toInt()?.and(0xFF) == 0x07 && body.isNotEmpty())
+            throw KeyFailure("The KEY didn't accept the breach list, nothing was checked.")
+        if (a.rsp == AppChannel.R_ERR) throw refusal(a)
+        if (a.rsp != AppChannel.R_HEALTH) throw KeyFailure("This KEY doesn't have the breach check yet (firmware 11s).")
+        try { return AppChannel.parseHealth(a.body) } catch (e: BodyStatus) { throw KeyFailure(AppChannel.pwStatusText(e.status)) }
+    }
+
     suspend fun genPw(body: ByteArray = AppChannel.genPwBody()): String {
         val a = request(AppChannel.C_GEN_PW, body, timeoutMs = 8000)
         if (a.rsp != AppChannel.R_GEN_PW) throw refusal(a)

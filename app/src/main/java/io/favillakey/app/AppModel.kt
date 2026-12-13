@@ -254,6 +254,39 @@ class AppModel(private val ctx: Context) {
         readList(ch)
     }
 
+    /** Check breaches: have the KEY score what it hasn't, then run HEALTH rounds
+     *  (k-anonymity against Have I Been Pwned) until the KEY wants no more. The
+     *  verdicts come back with the next list read. Mirrors the iPhone app. */
+    fun checkBreaches() = run("Checking breaches") { ch, hello ->
+        vaultOnly(hello)
+        var opening = 0; var unseen = 0
+        try {
+            ch.assess(24)?.let { opening = it.opening; unseen = it.unseen }
+        } catch (e: KeyFailure) { throw e }
+        if (opening > 0) { loading = "Scoring $opening"; delay(opening * 300L) }
+        loading = "Checking breaches"
+        var buckets = 0; var rounds = 0; var lastPending = -1
+        while (rounds < 40) {
+            rounds++
+            val page = ch.health()
+            if (page.prefixes.isEmpty()) { lastPending = page.pending; break }
+            if (page.pending == lastPending && page.prefixes.isEmpty()) break
+            lastPending = page.pending
+            for (prefix in page.prefixes) {
+                val suffixes = Hibp.range(prefix)
+                val parts = AppChannel.healthParts(prefix, suffixes) ?: throw KeyFailure(AppChannel.hibpUnreached)
+                var left = page.pending
+                for (body in parts) left = ch.health(body).pending
+                buckets++
+                loading = "Checking breaches ($buckets ${if (buckets == 1) "bucket" else "buckets"})"
+            }
+        }
+        val b = "$buckets ${if (buckets == 1) "bucket" else "buckets"}"
+        notice = if (lastPending <= 0) "Checked $b. Every password the KEY has seen this sitting is checked."
+            else "Checked $b. $lastPending not scored yet" + (if (unseen > opening) ": the KEY scores 24 per unlock. Lock and unlock the KEY and check again." else ". Check again in a moment.")
+        readList(ch)
+    }
+
     fun tidy() = run("Asking the KEY") { ch, hello ->
         vaultOnly(hello)
         val r = onKey(ch, "Hold ENTER on the KEY to tidy the extra copies", AppChannel.C_DUP_TIDY, ByteArray(0), AppChannel::dupTidyAck)
