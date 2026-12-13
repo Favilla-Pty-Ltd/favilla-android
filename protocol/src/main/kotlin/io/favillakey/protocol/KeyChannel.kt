@@ -205,6 +205,22 @@ class KeyChannel(
         try { return AppChannel.parseFind(a.body) } catch (e: BodyStatus) { throw KeyFailure(AppChannel.pwStatusText(e.status)) }
     }
 
+    /** SHOW an entry on the KEY's screen so the owner can sign in on the site
+     *  with the KEY in hand (0x43 -> R_ACK [status]). Returns null when the
+     *  entry is on the KEY's screen, or a message to show when it isn't. */
+    suspend fun show(id: ByteArray?): String? {
+        if (id == null) return "This KEY can't put an entry on its screen yet (firmware 11s)."
+        val a = request(AppChannel.C_SHOW, id, timeoutMs = 8000)
+        if (a.rsp == AppChannel.R_ERR) return AppChannel.pwStatusText(a.body.firstOrNull()?.toInt()?.and(0xFF) ?: 0xFF)
+        if (a.rsp != AppChannel.R_ACK || a.body.isEmpty()) return "The KEY's answer couldn't be read."
+        return when (val st = a.body.u8(0)) {
+            0x00 -> null
+            0x03 -> "The KEY has no entry with that id any more. Refresh the list."
+            0x05 -> "Your KEY is locked. Enter the VAULT PIN on the KEY."
+            else -> AppChannel.statusText(st)
+        }
+    }
+
     suspend fun otp(site: String): String {
         val a = request(AppChannel.C_OTP, AppChannel.otpBody(site, now()), timeoutMs = 30_000)
         if (a.rsp != AppChannel.R_OTP) throw refusal(a)

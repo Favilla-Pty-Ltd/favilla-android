@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
 import io.favillakey.protocol.Accounts
 import io.favillakey.protocol.AppChannel
 import io.favillakey.protocol.KeyChannel
@@ -143,6 +144,43 @@ class AppModel(private val ctx: Context) {
         vaultOnly(hello)
         copy(ch.otp(e.site))
         notice = "Code copied. It is cleared from the clipboard in 2 minutes."
+    }
+
+    /** SIGN IN ON THE SITE: ready the login on the KEY's screen, then open the
+     *  site in an in-app browser tab so the owner signs in with the KEY in hand
+     *  (the login is never sent to the phone). Mirrors the iPhone app. */
+    fun signIn(e: AppChannel.ListEntry) = run("Asking the KEY") { ch, hello ->
+        vaultOnly(hello)
+        val why = ch.show(e.id)
+        if (why != null) throw KeyFailure(why)
+        notice = "On the KEY's screen. Opening ${e.site}."
+        openSite(e.site)
+    }
+
+    private fun openSite(site: String) {
+        val url = if (site.startsWith("http")) site else "https://$site"
+        val uri = try { android.net.Uri.parse(url) } catch (e: Exception) { return }
+        val night = (ctx.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val pal = if (night) DarkPalette else LightPalette
+        val colors = androidx.browser.customtabs.CustomTabColorSchemeParams.Builder()
+            .setToolbarColor(pal.bg.toArgb())
+            .build()
+        val tab = androidx.browser.customtabs.CustomTabsIntent.Builder()
+            .setDefaultColorSchemeParams(colors)
+            .setShowTitle(true)
+            .build()
+        tab.intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            tab.launchUrl(ctx, uri)
+        } catch (e: Exception) {
+            try {
+                ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e2: Exception) {
+                error = "No browser on the phone could open ${site}."
+            }
+        }
     }
 
     fun delete(e: AppChannel.ListEntry) = run("Asking the KEY") { ch, hello ->

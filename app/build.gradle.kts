@@ -56,4 +56,5 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.browser:browser:1.8.0")
 }

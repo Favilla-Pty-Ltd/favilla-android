@@ -285,6 +285,8 @@ fun AccountPage(m: AppModel, r: Accounts.Row) {
         }
         Spacer(Modifier.height(18.dp))
         if (e != null) {
+            BrandButton(if (m.busy) "ASKING THE KEY" else "SIGN IN ON THE SITE", enabled = !m.busy) { m.signIn(e) }
+            Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Fact("Password", when (h?.strength) { 3 -> "Strong"; 2 -> "Fair"; 1 -> "Weak"; else -> "Not scored" }, h?.strength == 1, Modifier.weight(1f))
                 Fact("Breaches", if (h == null || !h.checked) "Not checked" else if (h.breached) "Seen in one" else "None found", h?.breached == true, Modifier.weight(1f))
