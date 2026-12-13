@@ -99,7 +99,8 @@ object ImportRun {
             itemLoop@ for ((n, it) in items.withIndex()) {
                 var tries = 0
                 while (true) {
-                    stopReason()?.let { stopped = "Stopped: $it."; break@itemLoop }
+                    val stopWhy = stopReason()
+                    if (stopWhy != null) { stopped = "Stopped: $stopWhy."; break@itemLoop }
                     if (System.currentTimeMillis() - lastPoll > 900) {
                         val t = poll()
                         if (t != null && (t.state == 4 || t.state == 5)) { stopped = VaultImport.reasonText(t.reason, true); break@itemLoop }
