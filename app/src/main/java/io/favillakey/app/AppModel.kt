@@ -490,7 +490,45 @@ class AppModel(private val ctx: Context) {
     fun go(s: Screen) {
         error = null; notice = null
         if (s != Screen.Pair) stopSearch()
+        switchTo = 0
         screen = s
         if (s == Screen.Vault && !loaded && paired && demo == null) refresh()
+    }
+
+    // ---- the hand-over page (open a door the KEY isn't in yet)
+
+    /** 0 = not switching, 2 = waiting for VAULT, 3 = waiting for NOSTR. */
+    var switchTo by mutableStateOf(0)
+
+    /** Open a mode's door. If the KEY is in another mode, show the hand-over
+     *  page until the KEY is switched (NOSTR over Wi-Fi needs no switch). */
+    fun openDoor(target: Int) {
+        error = null; notice = null
+        if (target == 2) {
+            if (!paired) { openPairing(); return }
+            if (demo != null || life == 1 || life == 2) { go(Screen.Vault); return }
+            switchTo = 2; screen = Screen.Home; peekLife()
+            return
+        }
+        // NOSTR: over Wi-Fi no KEY mode is needed; over Bluetooth the KEY must be in NOSTR.
+        if (demo != null || Store.nostrRoute == "wifi" || !paired || life == 3) { go(Screen.Nostr); return }
+        switchTo = 3; screen = Screen.Home; peekLife()
+    }
+
+    fun finishSwitch() {
+        val t = switchTo
+        switchTo = 0
+        when (t) { 2 -> go(Screen.Vault); 3 -> go(Screen.Nostr); else -> {} }
+    }
+
+    private var peeking = false
+    /** A quiet read of the KEY's mode (HELLO), to move the hand-over page on. */
+    fun peekLife() {
+        if (demo != null || !paired || peeking) return
+        peeking = true
+        scope.launch {
+            try { life = KeyClient.session(ctx) { _, h -> h.life } } catch (e: Exception) {}
+            finally { peeking = false }
+        }
     }
 }

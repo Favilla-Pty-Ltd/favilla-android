@@ -137,15 +137,16 @@ class MainActivity : ComponentActivity() {
                 val strip = if (model.screen == Screen.Nostr) pageColour ?: Brand.c.bg else Brand.c.bg
                 Box(Modifier.fillMaxSize().background(strip).safeDrawingPadding()) {
                     when (model.screen) {
-                        Screen.Home -> HomeScreen(model)
+                        Screen.Home -> if (model.switchTo != 0) SwitchScreen(model) else HomeScreen(model)
                         Screen.Pair -> PairScreen(model)
                         Screen.Vault -> VaultScreen(model)
                         Screen.Nostr -> NostrScreen(model, client)
                         Screen.Settings -> SettingsScreen(model, providerOn = providerOn(), openProviderSettings = ::openProviderSettings)
                     }
                 }
-                BackHandler(enabled = model.screen != Screen.Home || model.open != null || model.adding || model.folderShown) {
+                BackHandler(enabled = model.screen != Screen.Home || model.switchTo != 0 || model.open != null || model.adding || model.folderShown) {
                     when {
+                        model.switchTo != 0 -> model.switchTo = 0
                         model.folderShown -> model.closeFolder()
                         model.open != null -> model.open = null
                         model.adding -> model.adding = false
@@ -234,11 +235,11 @@ fun HomeScreen(m: AppModel) {
             ModeCard(
                 R.drawable.mode_vault, "VAULT", if (inVault) "KEY IS HERE" else if (inNostr) "SWITCH THE KEY" else null, here = inVault,
                 text = "Passwords, passkeys and one-time codes. Sign in to sites and apps with a press on the KEY.",
-            ) { if (m.paired) m.go(Screen.Vault) else m.openPairing() }
+            ) { m.openDoor(2) }
             ModeCard(
                 R.drawable.mode_nostr, "NOSTR", if (inNostr) "KEY IS HERE" else if (inVault) "SWITCH THE KEY" else null, here = inNostr,
                 text = "Notes, messages and secure chat, signed by the KEY. Sign for other Nostr apps too.",
-            ) { m.go(Screen.Nostr) }
+            ) { m.openDoor(3) }
             ModeCard(R.drawable.mode_bitcoin, "BITCOIN", "LATER", here = false, later = true, text = "A wallet on the phone that the KEY signs for. Not built yet.") { }
 
             SectionLabel("Your KEY", Modifier.padding(top = 10.dp))
@@ -264,6 +265,54 @@ fun HomeScreen(m: AppModel) {
 }
 
 fun shortLife(l: Int): String = when (l) { 1 -> "VAULT mode, locked"; 2 -> "VAULT mode"; 3 -> "NOSTR mode"; else -> "another mode" }
+
+/** The hand-over page: open a door the KEY isn't in. Nothing to do on the phone;
+ *  it moves on by itself once the KEY is switched. Mirrors the iPhone SwitchPage. */
+@Composable
+fun SwitchScreen(m: AppModel) {
+    val c = Brand.c
+    val target = m.switchTo
+    val name = if (target == 2) "VAULT" else "NOSTR"
+    // Advance as soon as the KEY reports the target mode, and keep checking.
+    LaunchedEffect(target, m.life) {
+        val here = (target == 2 && (m.life == 1 || m.life == 2)) || (target == 3 && m.life == 3)
+        if (here) { m.finishSwitch(); return@LaunchedEffect }
+        while (true) { kotlinx.coroutines.delay(4000); m.peekLife() }
+    }
+    val steps = if (target == 2)
+        listOf("Restart the KEY", "Choose VAULT", "Enter the VAULT PIN and leave it on its home screen")
+    else if (Store.nostrRoute == "wifi")
+        listOf("Restart the KEY", "Choose NOSTR and enter the NOSTR PIN")
+    else
+        listOf("Restart the KEY", "Choose NOSTR and enter the NOSTR PIN", "If it isn't on Bluetooth: Settings > Network > Change mode > Bluetooth")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        Text("Switch your KEY to $name", style = Brand.headline, color = c.ink)
+        Text("The KEY opens one mode at a time, each behind its own PIN. Nothing to do on the phone: this page moves on by itself.",
+            style = Brand.body, color = c.grey, modifier = Modifier.padding(top = 8.dp, bottom = 18.dp))
+        Card {
+            Text("ON THE KEY", style = Brand.label, color = c.brass)
+            Spacer(Modifier.height(12.dp))
+            steps.forEachIndexed { i, s ->
+                Row(Modifier.padding(top = if (i == 0) 0.dp else 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("${i + 1}", style = Brand.font(13, FontWeight.Bold), color = if (i == 0) c.onBrass else c.ink,
+                        modifier = Modifier.size(26.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (i == 0) c.brass else c.card).wrapContentSize(Alignment.Center))
+                    Text(s, style = Brand.body, color = c.ink)
+                }
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            androidx.compose.material3.CircularProgressIndicator(color = c.brass, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+            Column {
+                Text("Waiting for the KEY in $name mode", style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
+                Text(if (!m.paired) "Pair your KEY first." else if (m.life in 1..4) "It says " + shortLife(m.life) + "." else "KEY not found yet.", style = Brand.small, color = c.grey)
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        BrandButton("HOME", filled = false) { m.switchTo = 0 }
+        Spacer(Modifier.height(24.dp))
+    }
+}
 
 /** The outcome of the last job, as a sentence; with a way to pair again when that is what it needs. */
 @Composable
@@ -386,9 +435,9 @@ fun SettingsScreen(m: AppModel, providerOn: Boolean, openProviderSettings: () ->
             Card(padding = 0.dp) {
                 ListRow("Home", "Choose VAULT or NOSTR") { m.go(Screen.Home) }
                 Hairline()
-                ListRow("Go to NOSTR", if (m.life == 1 || m.life == 2) "Your KEY is in VAULT mode now" else "Notes, messages and secure chat") { m.go(Screen.Nostr) }
+                ListRow("Go to NOSTR", if (m.life == 1 || m.life == 2) "Your KEY is in VAULT mode now" else "Notes, messages and secure chat") { m.openDoor(3) }
                 Hairline()
-                ListRow("Go to VAULT", if (m.life == 3) "Your KEY is in NOSTR mode now" else "Accounts on your KEY") { if (m.paired) m.go(Screen.Vault) else m.openPairing() }
+                ListRow("Go to VAULT", if (m.life == 3) "Your KEY is in NOSTR mode now" else "Accounts on your KEY") { m.openDoor(2) }
             }
             SectionLabel("Nostr client", Modifier.padding(top = 10.dp))
             Card {

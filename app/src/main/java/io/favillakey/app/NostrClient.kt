@@ -39,6 +39,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.toArgb
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -223,6 +224,14 @@ class NostrClient(private val activity: Activity) {
 
     private fun openOutside(url: Uri) {
         if (url.scheme !in setOf("http", "https", "lightning", "bitcoin", "nostr", "mailto")) return
+        // Web links open in an in-app browser tab (like the iPhone app); wallet and mail links go to their apps.
+        if (url.scheme == "http" || url.scheme == "https") {
+            val night = (activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+            val pal = if (night) DarkPalette else LightPalette
+            val colors = androidx.browser.customtabs.CustomTabColorSchemeParams.Builder().setToolbarColor(pal.bg.toArgb()).build()
+            val tab = androidx.browser.customtabs.CustomTabsIntent.Builder().setDefaultColorSchemeParams(colors).setShowTitle(true).build()
+            try { tab.launchUrl(activity, url); return } catch (e: Exception) {}
+        }
         try { activity.startActivity(Intent(Intent.ACTION_VIEW, url)) } catch (e: Exception) { KeyClient.log("client: nothing on this phone opens ${url.scheme} links") }
     }
 
