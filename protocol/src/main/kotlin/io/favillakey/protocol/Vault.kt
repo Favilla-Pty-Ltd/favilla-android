@@ -231,4 +231,49 @@ object Bech32 {
         val check = List(6) { (mod ushr (5 * (5 - it))) and 31 }
         return hrp + "1" + (data + check).map { CHARSET[it] }.joinToString("")
     }
+
+    private fun expand(hrp: String): List<Int> = hrp.map { it.code ushr 5 } + 0 + hrp.map { it.code and 31 }
+
+    private fun convert(data: List<Int>, from: Int, to: Int, pad: Boolean): List<Int>? {
+        var acc = 0; var bits = 0; val out = ArrayList<Int>()
+        val maxv = (1 shl to) - 1
+        for (v in data) {
+            if (v ushr from != 0) return null
+            acc = (acc shl from) or v; bits += from
+            while (bits >= to) { bits -= to; out.add((acc ushr bits) and maxv) }
+        }
+        if (pad) { if (bits > 0) out.add((acc shl (to - bits)) and maxv) }
+        else if (bits >= from || ((acc shl (to - bits)) and maxv) != 0) return null
+        return out
+    }
+
+    /** A segwit address for any witness version: v0 Bech32, v1+ Bech32m (BIP-350). */
+    fun address(hrp: String, version: Int, program: ByteArray): String? {
+        if (version !in 0..16) return null
+        val five = convert(program.map { it.toInt() and 0xFF }, 8, 5, true) ?: return null
+        val data = listOf(version) + five
+        val const = if (version == 0) 1 else 0x2bc830a3
+        val mod = polymod(expand(hrp) + data + List(6) { 0 }) xor const
+        val check = List(6) { (mod ushr (5 * (5 - it))) and 31 }
+        return hrp + "1" + (data + check).map { CHARSET[it] }.joinToString("")
+    }
+
+    /** (witness version, program) of a segwit address for this prefix, or null. */
+    fun decodeAddress(hrp: String, addr: String): Pair<Int, ByteArray>? {
+        if (addr != addr.lowercase() && addr != addr.uppercase()) return null
+        val a = addr.lowercase()
+        if (a.length > 90) return null
+        val pos = a.lastIndexOf('1'); if (pos < 0) return null
+        val h = a.substring(0, pos); val rest = a.substring(pos + 1)
+        if (h != hrp || rest.length < 7) return null
+        val data = ArrayList<Int>()
+        for (c in rest) { val i = CHARSET.indexOf(c); if (i < 0) return null; data.add(i) }
+        val mod = polymod(expand(h) + data)
+        val version = data[0]
+        if (mod != (if (version == 0) 1 else 0x2bc830a3) || version > 16) return null
+        val prog = convert(data.subList(1, data.size - 6), 5, 8, false) ?: return null
+        if (prog.size !in 2..40) return null
+        if (version == 0 && prog.size != 20 && prog.size != 32) return null
+        return version to ByteArray(prog.size) { prog[it].toByte() }
+    }
 }
