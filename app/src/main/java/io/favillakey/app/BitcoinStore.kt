@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import io.favillakey.protocol.AddressSet
 import io.favillakey.protocol.BitcoinTx
 import io.favillakey.protocol.Descriptor
+import io.favillakey.protocol.hex
 import io.favillakey.protocol.TxIn
 import io.favillakey.protocol.TxOut
 import io.favillakey.protocol.WalletData
@@ -103,8 +104,6 @@ object BitcoinStore {
         if (mode == "btc-add") adding = true
     }
 
-    companion object {
-        /** The public BIP-39 test vector wallet (same string as the iPhone app's BitcoinDemo.single). */
-        const val single = "wpkh([73c5da0a/84h/0h/0h]xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V/<0;1>/*)"
-    }
+    /** The public BIP-39 test vector wallet (same string as the iPhone app's BitcoinDemo.single). */
+    const val single = "wpkh([73c5da0a/84h/0h/0h]xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V/<0;1>/*)"
 }
