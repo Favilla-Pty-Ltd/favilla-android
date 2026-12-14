@@ -24,7 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Screen { Home, Pair, Vault, Nostr, Settings }
+enum class Screen { Home, Pair, Vault, Nostr, Bitcoin, Settings }
 
 class FoundKey(val found: BleLink.Companion.Found?, val name: String, val rssi: Int) {
     val address: String get() = found?.device?.address ?: name

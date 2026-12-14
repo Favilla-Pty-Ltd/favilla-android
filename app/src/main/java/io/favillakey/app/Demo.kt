@@ -51,6 +51,7 @@ object Demo {
                 if (name == "vault-asking") m.asking = "Hold ENTER on the KEY to save example.com"
             }
             name.startsWith("nostr") -> m.screen = Screen.Nostr
+            name.startsWith("btc") -> { BitcoinStore.loadDemo(name); m.screen = Screen.Bitcoin }
             name.startsWith("settings") -> m.screen = Screen.Settings
         }
     }

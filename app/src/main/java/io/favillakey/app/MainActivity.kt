@@ -143,15 +143,19 @@ class MainActivity : ComponentActivity() {
                         Screen.Pair -> PairScreen(model)
                         Screen.Vault -> VaultScreen(model)
                         Screen.Nostr -> NostrScreen(model, client)
+                        Screen.Bitcoin -> BitcoinScreen(model)
                         Screen.Settings -> SettingsScreen(model, providerOn = providerOn(), openProviderSettings = ::openProviderSettings)
                     }
                 }
-                BackHandler(enabled = model.screen != Screen.Home || model.switchTo != 0 || model.open != null || model.adding || model.folderShown) {
+                val inBitcoin = model.screen == Screen.Bitcoin && (BitcoinStore.open != null || BitcoinStore.adding)
+                BackHandler(enabled = model.screen != Screen.Home || model.switchTo != 0 || model.open != null || model.adding || model.folderShown || inBitcoin) {
                     when {
                         model.switchTo != 0 -> model.switchTo = 0
                         model.folderShown -> model.closeFolder()
                         model.open != null -> model.open = null
                         model.adding -> model.adding = false
+                        model.screen == Screen.Bitcoin && BitcoinStore.open != null -> BitcoinStore.open = null
+                        model.screen == Screen.Bitcoin && BitcoinStore.adding -> BitcoinStore.adding = false
                         else -> model.go(Screen.Home)
                     }
                 }
@@ -242,7 +246,7 @@ fun HomeScreen(m: AppModel) {
                 R.drawable.mode_nostr, "NOSTR", if (inNostr) "KEY IS HERE" else if (inVault) "SWITCH THE KEY" else null, here = inNostr,
                 text = "Notes, messages and secure chat, signed by the KEY. Sign for other Nostr apps too.",
             ) { m.openDoor(3) }
-            ModeCard(R.drawable.mode_bitcoin, "BITCOIN", "LATER", here = false, later = true, text = "A wallet on the phone that the KEY signs for. Not built yet.") { }
+            ModeCard(R.drawable.mode_bitcoin, "BITCOIN", null, here = false, text = "Watch-only wallets on the phone that the KEY signs for by QR, with its radios off.") { m.go(Screen.Bitcoin) }
 
             SectionLabel("Your KEY", Modifier.padding(top = 10.dp))
             Card {
