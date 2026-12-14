@@ -5,7 +5,7 @@
 // carried as Long too and masked on the wire.
 package io.favillakey.protocol
 
-private class ByteReader(val b: ByteArray) {
+internal class ByteReader(val b: ByteArray) {
     var pos = 0
     val atEnd: Boolean get() = pos >= b.size
     fun take(n: Int): ByteArray? {
@@ -29,7 +29,7 @@ private class ByteReader(val b: ByteArray) {
     }
 }
 
-private class Buf {
+internal class Buf {
     private val out = ArrayList<Byte>(256)
     fun bytes(d: ByteArray) { for (x in d) out.add(x) }
     fun le(v: Long, n: Int) { for (i in 0 until n) out.add(((v ushr (8 * i)) and 0xFF).toByte()) }
