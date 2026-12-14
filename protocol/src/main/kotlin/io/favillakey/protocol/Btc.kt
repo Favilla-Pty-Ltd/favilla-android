@@ -11,6 +11,11 @@ object BtcHash {
     fun sha256(d: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(d)
     fun sha256d(d: ByteArray): ByteArray = sha256(sha256(d))
     fun hash160(d: ByteArray): ByteArray = ripemd160(sha256(d))
+    fun hmacSHA512(key: ByteArray, d: ByteArray): ByteArray {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA512")
+        mac.init(javax.crypto.spec.SecretKeySpec(key, "HmacSHA512"))
+        return mac.doFinal(d)
+    }
 
     fun ripemd160(message: ByteArray): ByteArray {
         val h = uintArrayOf(0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u)
