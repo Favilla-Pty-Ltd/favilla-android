@@ -39,6 +39,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.shape.CircleShape
 import io.favillakey.protocol.AddressSet
 import io.favillakey.protocol.Amount
 import io.favillakey.protocol.Descriptor
@@ -46,6 +49,7 @@ import io.favillakey.protocol.Exchange
 import io.favillakey.protocol.URCBOR
 import io.favillakey.protocol.VaultLock
 import io.favillakey.protocol.WalletView
+import io.favillakey.protocol.hex
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -206,36 +210,48 @@ private fun CurrencyChip() {
 private fun BtcWalletPage(w: BitcoinWallet) {
     val c = Brand.c
     val ctx = LocalContext.current
+    val clip = LocalClipboardManager.current
     val d = w.parsed
     val v = BitcoinStore.view(w)
     var tab by remember(w.id) { mutableStateOf(0) }
-    // Read the wallet from a server the first time it is opened (unless it is a demo wallet).
-    androidx.compose.runtime.LaunchedEffect(w.id) { if (w.data.txs.isEmpty()) BitcoinStore.syncOpen(ctx) }
+    var showInfo by remember(w.id) { mutableStateOf(false) }
+    var showLow by remember(w.id) { mutableStateOf(false) }
+    var showExposed by remember(w.id) { mutableStateOf(false) }
+    // Read the wallet from a server the first time it is opened (unless it is a demo wallet); get the price for fiat.
+    androidx.compose.runtime.LaunchedEffect(w.id) { if (w.data.txs.isEmpty()) BitcoinStore.syncOpen(ctx); BitcoinStore.refreshPrice() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         TopBar(
             left = { BackButton("Back to wallets") { BitcoinStore.clearSyncStatus(); BitcoinStore.open = null } },
-            right = { RoundButton(label = "Refresh", onClick = { BitcoinStore.syncOpen(ctx) }) { Icon(Glyph.Refresh, c.brass, 18.dp) } },
+            right = { RoundButton(label = "Wallet details", onClick = { showInfo = !showInfo }) { Icon(Glyph.Info, c.brass, 20.dp) } },
         )
-        Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     KindIcon(kindOf(d), c.brass, 22.dp)
-                    Text(w.name, style = Brand.font(18, FontWeight.Bold), color = c.ink)
+                    Text(w.name, style = Brand.font(18, FontWeight.Bold), color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text(kindName(d), style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 2.dp))
-                Spacer(Modifier.height(16.dp))
+                Text(kindName(d) + "  ·  KEY ${d?.fingerprint?.hex() ?: ""}", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(14.dp))
                 Text("${Amount.btc(v?.balance ?: 0L)} BTC", style = Brand.font(34, FontWeight.Bold), color = c.ink)
-                BitcoinStore.fiat(v?.balance ?: 0L)?.let { Text(it, style = Brand.body, color = c.grey, modifier = Modifier.padding(top = 2.dp)) }
-                if ((v?.unconfirmed ?: 0L) != 0L)
-                    Text("${Amount.btc(v!!.unconfirmed)} BTC unconfirmed", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 4.dp))
+                val fiat = BitcoinStore.fiat(v?.balance ?: 0L)
+                Text("${Amount.sats(v?.balance ?: 0L)} sats" + (fiat?.let { "  ·  $it" } ?: ""), style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 2.dp))
+                if ((v?.unconfirmed ?: 0L) != 0L) {
+                    val u = v!!.unconfirmed
+                    Text("${if (u > 0) "+" else "−"}${Amount.sats(kotlin.math.abs(u))} sats unconfirmed", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 4.dp))
+                }
             }
-            SyncStatus()
+            SyncChip(w, ctx)
+            if (!BitcoinStore.syncBusy) BitcoinStore.syncError?.let { Text(it, style = Brand.small, color = c.danger) }
+            ChipsRow(d, v, showLow, { showLow = !showLow }, showExposed, { showExposed = !showExposed })
+            if (showInfo) InfoPanel(w, d, ctx, clip)
+            if (showLow && d?.addresses != null && v != null) LowPanel(d, v)
+            if (showExposed && (v?.exposedCoins?.isNotEmpty() == true)) ExposedPanel(v)
             val tabs = listOf("History", "Receive", "Send", "Coins")
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 tabs.forEachIndexed { i, title -> Tab(title, active = tab == i, Modifier.weight(1f)) { tab = i } }
             }
             when (tab) {
-                0 -> HistoryTab(v)
+                0 -> HistoryTab(v, ctx)
                 1 -> ReceiveTab(d, v)
                 2 -> Card { Text("Building a payment and signing it on the KEY by QR is coming in the next build.", style = Brand.body, color = c.grey) }
                 else -> CoinsTab(v)
@@ -245,31 +261,147 @@ private fun BtcWalletPage(w: BitcoinWallet) {
     }
 }
 
+private val syncTimeFmt = SimpleDateFormat("d MMM, HH:mm", Locale.UK)
+private val rowTimeFmt = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.UK)
+
+private fun syncedText(w: BitcoinWallet): String {
+    if (w.data.syncedAt == 0) return "Not read from a server yet"
+    return "Read " + syncTimeFmt.format(Date(w.data.syncedAt * 1000L)) + (if (w.data.tip > 0) "  ·  block ${w.data.tip}" else "")
+}
+
+/** The read status, tappable to read the wallet again. */
 @Composable
-private fun SyncStatus() {
+private fun SyncChip(w: BitcoinWallet, ctx: android.content.Context) {
     val c = Brand.c
     val s = BitcoinStore
-    when {
-        s.syncBusy -> Card {
-            Text(s.syncNote ?: "Syncing…", style = Brand.body, color = c.ink)
-            Text("Reading from a public server. It sees this wallet's addresses, nothing else.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp))
+    val label = if (s.syncBusy) (s.syncNote ?: "Reading…") else syncedText(w)
+    Box(
+        Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50))
+            .clickable(enabled = !s.syncBusy) { s.syncOpen(ctx) }.padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Glyph.Refresh, c.brass, 15.dp)
+            Text(label, style = Brand.small, color = c.grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        s.syncError != null -> Card { Text(s.syncError!!, style = Brand.body, color = c.danger) }
-        s.syncNote != null -> Text(s.syncNote!!, style = Brand.small, color = c.grey)
+    }
+}
+
+/** The address-left and exposed-coin chips under the balance. */
+@Composable
+private fun ChipsRow(d: Descriptor?, v: WalletView?, lowOpen: Boolean, toggleLow: () -> Unit, expOpen: Boolean, toggleExp: () -> Unit) {
+    val set = d?.addresses
+    val exposed = if (d?.isVault == true) 0 else (v?.exposedCoins?.size ?: 0)
+    if (set == null && exposed == 0) return
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (set != null && v != null) {
+            val left = set.unused(false, v.nextReceive)
+            val low = left < AddressSet.LOW_RECEIVE || set.unused(true, v.nextChange) < AddressSet.LOW_CHANGE
+            Chip(if (left == 1) "1 address left" else "$left addresses left", alert = low, open = lowOpen, onClick = toggleLow)
+        }
+        if (exposed > 0) Chip(if (exposed == 1) "1 coin exposed" else "$exposed coins exposed", alert = true, open = expOpen, onClick = toggleExp)
     }
 }
 
 @Composable
-private fun HistoryTab(v: WalletView?) {
+private fun Chip(text: String, alert: Boolean, open: Boolean, onClick: () -> Unit) {
+    val c = Brand.c
+    val tint = if (alert) c.danger else c.brass
+    val edge = if (alert) c.danger.copy(alpha = 0.45f) else c.line
+    Box(
+        Modifier.clip(RoundedCornerShape(50)).background(c.card).border(1.dp, edge, RoundedCornerShape(50))
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 11.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(tint))
+            Text(text, style = Brand.font(13, FontWeight.SemiBold), color = c.ink, maxLines = 1)
+            Icon(Glyph.Down, c.grey, 14.dp, Modifier.rotate(if (open) 180f else 0f))
+        }
+    }
+}
+
+@Composable
+private fun InfoPanel(w: BitcoinWallet, d: Descriptor?, ctx: android.content.Context, clip: androidx.compose.ui.platform.ClipboardManager) {
+    val c = Brand.c
+    Card {
+        SectionLabel("Wallet details")
+        Spacer(Modifier.height(8.dp))
+        InfoRow("Name", w.name)
+        InfoRow("Kind", kindName(d))
+        InfoRow("KEY fingerprint", d?.fingerprint?.hex() ?: "")
+        d?.vault?.let { InfoRow("Vault level", "${it.level}" + (if (it.tagged) " (V2)" else "")) }
+        Spacer(Modifier.height(10.dp))
+        Text("Descriptor", style = Brand.small, color = c.grey)
+        Text(w.descriptor, style = Brand.font(12).copy(fontFamily = FontFamily.Monospace), color = c.ink, modifier = Modifier.padding(top = 4.dp))
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SmallButton("Copy descriptor") { clip.setText(AnnotatedString(w.descriptor)) }
+            SmallButton("Remove wallet") { BitcoinStore.remove(w, ctx) }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("Watch-only. The KEY holds the keys and signs by QR, with its radios off.", style = Brand.small, color = c.grey)
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    val c = Brand.c
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Text(label, style = Brand.small, color = c.grey, modifier = Modifier.width(130.dp))
+        Text(value, style = Brand.small, color = c.ink, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun LowPanel(d: Descriptor, v: WalletView) {
+    val c = Brand.c
+    val set = d.addresses ?: return
+    val k = set.nextBatch
+    Card {
+        SectionLabel("Addresses")
+        Spacer(Modifier.height(6.dp))
+        Text("This wallet holds the addresses the KEY has sent, not the key that makes them. When it runs low, add the next batch.", style = Brand.body, color = c.grey)
+        Spacer(Modifier.height(8.dp))
+        Text("On the KEY: BITCOIN, Wallets, Single-sig, Send addresses, then batch ${k} (addresses ${k * 100} to ${k * 100 + 99}). Scan it from Add a wallet, Single sig (private). It merges with this wallet.", style = Brand.small, color = c.grey)
+    }
+}
+
+@Composable
+private fun ExposedPanel(v: WalletView) {
+    val c = Brand.c
+    Card {
+        SectionLabel("Exposed coins")
+        Spacer(Modifier.height(6.dp))
+        Text("These sit on addresses this wallet has already spent from, so the public key behind them is on the chain for anyone to read.", style = Brand.body, color = c.grey)
+        Spacer(Modifier.height(8.dp))
+        for (coin in v.exposedCoins.sortedByDescending { it.value }) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                Text("${Amount.btc(coin.value)} BTC", style = Brand.small, color = c.ink, modifier = Modifier.weight(1f))
+                Text((if (coin.change) "change " else "receive ") + coin.index, style = Brand.small, color = c.grey)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("Moving them to a fresh address comes with Send, next build.", style = Brand.small, color = c.brass)
+    }
+}
+
+private fun openTx(ctx: android.content.Context, txid: String) {
+    runCatching {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://mempool.space/tx/$txid")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+@Composable
+private fun HistoryTab(v: WalletView?, ctx: android.content.Context) {
     val c = Brand.c
     if (v == null || v.rows.isEmpty()) {
-        Card { Text("No transactions yet. Add money to a receive address and it shows here once the wallet syncs.", style = Brand.body, color = c.grey) }
+        Card { Text("No transactions yet. Receive shows an address to pay into.", style = Brand.body, color = c.grey) }
         return
     }
     SectionLabel("History")
     Card(padding = 0.dp) {
-        v.rows.forEachIndexed { i, row -> if (i > 0) Hairline(); TxRow(row) }
+        v.rows.forEachIndexed { i, row -> if (i > 0) Hairline(); TxRow(row) { openTx(ctx, row.txid) } }
     }
+    Text("Tap a transaction to open it on mempool.space, a public site that then sees the lookup.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 8.dp))
 }
 
 @Composable
@@ -341,25 +473,53 @@ private fun Tab(title: String, active: Boolean, modifier: Modifier = Modifier, o
     ) { Text(title, style = Brand.font(13, FontWeight.SemiBold), color = if (active) c.onBrass else c.grey, maxLines = 1) }
 }
 
-private val dateFmt = SimpleDateFormat("d MMM yyyy", Locale.UK)
+/** A row's small round icon: a clock while it waits for a block, then the arrow in or out. */
+@Composable
+private fun DirIcon(waiting: Boolean, incoming: Boolean) {
+    val c = Brand.c
+    val tint = if (waiting) c.brass else if (incoming) c.good else c.ink
+    Box(Modifier.size(30.dp).clip(CircleShape).background(c.bg), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(16.dp)) {
+            val u = size.width / 24f
+            val w = 2f * u
+            fun line(a: Float, b: Float, x: Float, y: Float) = drawLine(tint, Offset(a * u, b * u), Offset(x * u, y * u), strokeWidth = w, cap = StrokeCap.Round)
+            when {
+                waiting -> { drawCircle(tint, 8f * u, Offset(12f * u, 12f * u), style = Stroke(w)); line(12f, 12f, 12f, 7.5f); line(12f, 12f, 15.5f, 13.5f) }
+                incoming -> { line(17f, 7f, 7f, 17f); line(7f, 17f, 13f, 17f); line(7f, 17f, 7f, 11f) }      // down-left
+                else -> { line(7f, 17f, 17f, 7f); line(17f, 7f, 11f, 7f); line(17f, 7f, 17f, 13f) }           // up-right
+            }
+        }
+    }
+}
 
 @Composable
-private fun TxRow(row: WalletView.Row) {
+private fun TxRow(row: WalletView.Row, onClick: () -> Unit) {
     val c = Brand.c
+    val waiting = row.height == 0
     val incoming = row.delta >= 0
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        DirIcon(waiting, incoming)
         Column(Modifier.weight(1f)) {
-            Text(if (incoming) "Received" else "Sent", style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
             Text(
-                if (row.height == 0) "Unconfirmed" else (row.time?.let { dateFmt.format(Date(it * 1000L)) } ?: "In a block") + "  ·  ${row.confirmations} conf",
-                style = Brand.small, color = if (row.height == 0) c.brass else c.grey,
+                if (waiting) "Unconfirmed" else (row.time?.let { rowTimeFmt.format(Date(it * 1000L)) } ?: "Confirmed"),
+                style = Brand.font(15, FontWeight.SemiBold), color = if (waiting) c.brass else c.ink, maxLines = 1,
             )
-            if (row.changeNotHeld) Text("Change not held on this phone", style = Brand.small, color = c.brass)
+            Text(
+                if (waiting) "Waiting for a block" else if (row.confirmations < 6) "${row.confirmations} of 6 confirmations" else row.txid.take(10) + "…",
+                style = Brand.small, color = c.grey, maxLines = 1,
+            )
+            if (row.changeNotHeld) Text("change not held", style = Brand.small, color = c.danger)
         }
-        Text(
-            (if (incoming) "+" else "−") + Amount.btc(if (incoming) row.delta else -row.delta),
-            style = Brand.font(15, FontWeight.SemiBold), color = if (incoming) c.good else c.ink,
-        )
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                (if (incoming) "+" else "−") + Amount.btc(if (incoming) row.delta else -row.delta),
+                style = Brand.font(15, FontWeight.SemiBold), color = if (incoming) c.good else c.ink,
+            )
+            row.fee?.let { Text("fee ${Amount.sats(it)}", style = Brand.small, color = c.grey) }
+        }
     }
 }
 

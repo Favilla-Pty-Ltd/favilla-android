@@ -35,7 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-enum class Glyph { Settings, Plus, Chevron, Check, Key, Close, Down, Refresh }
+enum class Glyph { Settings, Plus, Chevron, Check, Key, Close, Down, Refresh, Info }
 
 /** A line icon on a 24 grid. */
 @Composable
@@ -62,6 +62,8 @@ fun Icon(g: Glyph, tint: Color, size: Dp = 22.dp, modifier: Modifier = Modifier)
                 drawArc(tint, 30f, 290f, false, topLeft = Offset(5f * u, 5f * u), size = Size(14f * u, 14f * u), style = Stroke(w, cap = StrokeCap.Round))
                 line(18.6f, 4.5f, 18.6f, 9f); line(18.6f, 9f, 14.2f, 9f)
             }
+            // An "i" in a circle: wallet details.
+            Glyph.Info -> { ring(12f, 12f, 9f); drawCircle(tint, 1.1f * u, Offset(12f * u, 7.8f * u)); line(12f, 11f, 12f, 16.5f) }
         }
     }
 }

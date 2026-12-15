@@ -24,6 +24,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import io.favillakey.protocol.BitcoinTx
 import io.favillakey.protocol.Descriptor
 import io.favillakey.protocol.hex
@@ -51,8 +54,8 @@ object BitcoinStore {
     var adding by mutableStateOf(false)
     /** The owner's currency for showing amounts ("AUD", "USD"...), or "" for none (then no price is ever fetched). */
     var currency by mutableStateOf("")
-    /** One bitcoin in that currency; set by the price fetch (not wired yet). */
-    var price: Double? = null
+    /** One bitcoin in that currency; set by the price fetch. */
+    var price by mutableStateOf<Double?>(null)
 
     val currencies = listOf("AUD", "USD", "EUR", "GBP", "CAD", "CHF", "JPY")
 
@@ -155,7 +158,31 @@ object BitcoinStore {
         p.edit().putString("wallets", lines).putString("currency", currency).apply()
     }
 
-    fun setCurrency(value: String, ctx: Context) { currency = value; price = null; persist(ctx) }
+    fun setCurrency(value: String, ctx: Context) { currency = value; price = null; persist(ctx); refreshPrice(force = true) }
+
+    // ---- Price (mempool.space's public list), only when a currency is chosen, at most every ten minutes.
+    // The request names no wallet and no address: the site sees only that this phone asked for the price.
+
+    private val http by lazy { OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build() }
+    private var priceAt = 0L
+
+    fun refreshPrice(force: Boolean = false) {
+        if (loadedDemo != null || currency.isEmpty()) return      // a demo sets its own price in loadDemo
+        val now = System.currentTimeMillis()
+        if (!force && price != null && now - priceAt < 600_000) return
+        scope.launch(Dispatchers.IO) {
+            try {
+                val req = Request.Builder().url("https://mempool.space/api/v1/prices").build()
+                http.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string()
+                    if (resp.isSuccessful && body != null) {
+                        val v = org.json.JSONObject(body).optDouble(currency, 0.0)
+                        if (v > 0) { price = v; priceAt = now }
+                    }
+                }
+            } catch (_: Exception) { /* no fiat line if the price can't be read */ }
+        }
+    }
 
     // ---- Sync: read the open wallet from an Electrum server (the owner's own later; public ones for now)
 
