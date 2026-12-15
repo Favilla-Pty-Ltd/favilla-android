@@ -41,7 +41,7 @@ import kotlin.math.roundToLong
 data class MoveReq(val coinIds: Set<String>, val index: Long)
 
 private enum class SendStep { Form, Review, Sign, Ready, Sent }
-private enum class Unit { Btc, Sats, Fiat }
+private enum class AmtUnit { Btc, Sats, Fiat }
 private enum class SendScan { None, Address, Signed }
 
 @Composable
@@ -56,7 +56,7 @@ fun BtcSend(w: BitcoinWallet, d: Descriptor, v: WalletView, move: MoveReq?, bump
     var address by remember(key) { mutableStateOf(move?.let { d.address(false, it.index) ?: "" } ?: "") }
     var amount by remember(key) { mutableStateOf("") }
     var sendAll by remember(key) { mutableStateOf(move != null) }
-    var unit by remember { mutableStateOf(Unit.Btc) }
+    var unit by remember { mutableStateOf(AmtUnit.Btc) }
     var speed by remember(key) { mutableStateOf(if (bump != null) 0 else 1) }
     var customRate by remember { mutableStateOf("") }
     var allowHighFee by remember(key) { mutableStateOf(false) }
@@ -72,9 +72,9 @@ fun BtcSend(w: BitcoinWallet, d: Descriptor, v: WalletView, move: MoveReq?, bump
     fun typedSats(): Long? {
         val t = amount.trim().replace(",", ".")
         return when (unit) {
-            Unit.Btc -> Amount.parseBTC(t)
-            Unit.Sats -> t.replace(" ", "").toLongOrNull()?.takeIf { it in 0..2_100_000_000_000_000 }
-            Unit.Fiat -> { val p = s.price; val vv = t.toDoubleOrNull(); if (p == null || p <= 0 || vv == null || vv < 0) null else (vv / p * 100_000_000).roundToLong().takeIf { it < 2_100_000_000_000_000 } }
+            AmtUnit.Btc -> Amount.parseBTC(t)
+            AmtUnit.Sats -> t.replace(" ", "").toLongOrNull()?.takeIf { it in 0..2_100_000_000_000_000 }
+            AmtUnit.Fiat -> { val p = s.price; val vv = t.toDoubleOrNull(); if (p == null || p <= 0 || vv == null || vv < 0) null else (vv / p * 100_000_000).roundToLong().takeIf { it < 2_100_000_000_000_000 } }
         }
     }
 
@@ -87,7 +87,7 @@ fun BtcSend(w: BitcoinWallet, d: Descriptor, v: WalletView, move: MoveReq?, bump
                 Spend.bump(d, bump, spare, rate, v.nextChange).spend
             } else {
                 val sats = if (sendAll) 0L else (typedSats() ?: 0L)
-                if (!sendAll && sats == 0L) { problem = if (unit == Unit.Fiat && s.price == null) "No price yet to work the amount out. Type it in BTC or sats." else "Enter the amount."; return }
+                if (!sendAll && sats == 0L) { problem = if (unit == AmtUnit.Fiat && s.price == null) "No price yet to work the amount out. Type it in BTC or sats." else "Enter the amount."; return }
                 Spend.make(d, coins, listOf(Spend.Payment(address.trim(), sats)), rate, v.nextChange, sendAll = sendAll, allowHighFee = allowHighFee)
             }
             sp.fitForQR()
@@ -105,7 +105,7 @@ fun BtcSend(w: BitcoinWallet, d: Descriptor, v: WalletView, move: MoveReq?, bump
             if (str.lowercase().startsWith("bitcoin:")) str = str.substring(8)
             val q = str.indexOf('?')
             if (q >= 0) {
-                str.substring(q + 1).split("&").forEach { p -> val kv = p.split("=", limit = 2); if (kv.size == 2 && kv[0].lowercase() == "amount" && Amount.parseBTC(kv[1]) != null) { unit = Unit.Btc; amount = kv[1] } }
+                str.substring(q + 1).split("&").forEach { p -> val kv = p.split("=", limit = 2); if (kv.size == 2 && kv[0].lowercase() == "amount" && Amount.parseBTC(kv[1]) != null) { unit = AmtUnit.Btc; amount = kv[1] } }
                 str = str.substring(0, q)
             }
             address = if (str.lowercase().startsWith("bc1") || str.lowercase().startsWith("tb1")) str.lowercase() else str
@@ -167,7 +167,9 @@ fun BtcSend(w: BitcoinWallet, d: Descriptor, v: WalletView, move: MoveReq?, bump
                 FeePanel(speed, { speed = it }, customRate, { customRate = it }, s.rates, w.data.syncedAt == 0)
                 BrandButton("REVIEW", enabled = (bump != null || (address.trim().isNotEmpty() && (sendAll || amount.isNotEmpty())))) { build() }
             }
-            SendStep.Review -> spend?.let { sp -> ReviewPage(sp, address, d) { step = SendStep.Sign } }?.also {
+            SendStep.Review -> spend?.let { sp ->
+                ReviewPage(sp, address, d)
+                BrandButton("SIGN ON THE KEY") { step = SendStep.Sign }
                 BrandButton("CHANGE IT", filled = false) { step = SendStep.Form }
             }
             SendStep.Sign -> spend?.let { sp ->
@@ -243,7 +245,7 @@ private fun ReviewPage(sp: Spend, address: String, d: Descriptor) {
 }
 
 @Composable
-private fun AmountPanel(unit: Unit, setUnit: (Unit) -> Unit, amount: String, setAmount: (String) -> Unit, sendAll: Boolean, setSendAll: (Boolean) -> Unit, sats: Long?, spendable: Long) {
+private fun AmountPanel(unit: AmtUnit, setUnit: (AmtUnit) -> Unit, amount: String, setAmount: (String) -> Unit, sendAll: Boolean, setSendAll: (Boolean) -> Unit, sats: Long?, spendable: Long) {
     val c = Brand.c
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -253,17 +255,17 @@ private fun AmountPanel(unit: Unit, setUnit: (Unit) -> Unit, amount: String, set
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Box(Modifier.weight(1f)) {
-                if (amount.isEmpty() && !sendAll) Text(if (unit == Unit.Btc) "0.00000000" else "0", style = Brand.font(22, FontWeight.Bold), color = c.faint)
+                if (amount.isEmpty() && !sendAll) Text(if (unit == AmtUnit.Btc) "0.00000000" else "0", style = Brand.font(22, FontWeight.Bold), color = c.faint)
                 BasicTextField(
                     value = if (sendAll) "" else amount, onValueChange = setAmount, singleLine = true, enabled = !sendAll,
                     textStyle = Brand.font(22, FontWeight.Bold).copy(color = c.ink), cursorBrush = SolidColor(c.brass),
-                    keyboardOptions = KeyboardOptions(keyboardType = if (unit == Unit.Sats) KeyboardType.Number else KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = if (unit == AmtUnit.Sats) KeyboardType.Number else KeyboardType.Decimal),
                 )
             }
-            Text(if (unit == Unit.Btc) "BTC" else if (unit == Unit.Sats) "SATS" else BitcoinStore.currency.ifEmpty { "$" }, style = Brand.font(13, FontWeight.SemiBold), color = c.brass)
+            Text(if (unit == AmtUnit.Btc) "BTC" else if (unit == AmtUnit.Sats) "SATS" else BitcoinStore.currency.ifEmpty { "$" }, style = Brand.font(13, FontWeight.SemiBold), color = c.brass)
         }
         if (!sendAll && sats != null && sats > 0) {
-            val parts = listOfNotNull(if (unit != Unit.Btc) "${Amount.btc(sats)} BTC" else null, if (unit != Unit.Sats) "${Amount.sats(sats)} sats" else null, if (unit != Unit.Fiat) BitcoinStore.fiat(sats) else null)
+            val parts = listOfNotNull(if (unit != AmtUnit.Btc) "${Amount.btc(sats)} BTC" else null, if (unit != AmtUnit.Sats) "${Amount.sats(sats)} sats" else null, if (unit != AmtUnit.Fiat) BitcoinStore.fiat(sats) else null)
             Text(parts.joinToString("  ·  "), style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 6.dp))
         }
         Spacer(Modifier.height(8.dp))
@@ -277,12 +279,12 @@ private fun AmountPanel(unit: Unit, setUnit: (Unit) -> Unit, amount: String, set
 }
 
 @Composable
-private fun Segment(unit: Unit, setUnit: (Unit) -> Unit) {
+private fun Segment(unit: AmtUnit, setUnit: (AmtUnit) -> Unit) {
     val c = Brand.c
     Row(Modifier.clip(RoundedCornerShape(10.dp)).background(c.bg).border(1.dp, c.line, RoundedCornerShape(10.dp))) {
-        for (u in Unit.values()) {
+        for (u in AmtUnit.values()) {
             val on = u == unit
-            val label = when (u) { Unit.Btc -> "BTC"; Unit.Sats -> "sats"; Unit.Fiat -> BitcoinStore.currency.ifEmpty { "$" } }
+            val label = when (u) { AmtUnit.Btc -> "BTC"; AmtUnit.Sats -> "sats"; AmtUnit.Fiat -> BitcoinStore.currency.ifEmpty { "$" } }
             Box(Modifier.clip(RoundedCornerShape(8.dp)).background(if (on) c.brassFill else androidx.compose.ui.graphics.Color.Transparent).clickable { setUnit(u) }.padding(horizontal = 12.dp, vertical = 7.dp), contentAlignment = Alignment.Center) {
                 Text(label, style = Brand.font(13, FontWeight.SemiBold), color = if (on) c.onBrass else c.grey)
             }

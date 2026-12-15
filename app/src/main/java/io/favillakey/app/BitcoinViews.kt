@@ -75,43 +75,22 @@ private fun kindName(d: Descriptor?): String = when (kindOf(d)) {
     Kind.Xpub -> "Single sig (xpub)"
 }
 
+// The wallet-kind symbols, the exact Lucide-based set the iPhone app draws
+// (scripts/make_btc_icons.py there): drawable/btc_key, _key_shield, _key_ring, _vault.
+private fun kindDrawable(kind: Kind): Int = when (kind) {
+    Kind.Xpub -> R.drawable.btc_key
+    Kind.Private -> R.drawable.btc_key_shield
+    Kind.Multisig -> R.drawable.btc_key_ring
+    Kind.Vault -> R.drawable.btc_vault
+}
+
 @Composable
 private fun KindIcon(kind: Kind, tint: Color, size: Dp = 26.dp) {
-    Canvas(Modifier.size(size)) {
-        val u = this.size.width / 24f
-        val w = 1.9f * u
-        fun line(x1: Float, y1: Float, x2: Float, y2: Float) =
-            drawLine(tint, Offset(x1 * u, y1 * u), Offset(x2 * u, y2 * u), strokeWidth = w, cap = StrokeCap.Round)
-        fun ring(cx: Float, cy: Float, r: Float) = drawCircle(tint, r * u, Offset(cx * u, cy * u), style = Stroke(w))
-        fun key(ox: Float, oy: Float, s: Float) {
-            ring(ox + 5f * s, oy + 12f * s, 3.2f * s)
-            line(ox + 8.2f * s, oy + 12f * s, ox + 17f * s, oy + 12f * s)
-            line(ox + 14f * s, oy + 12f * s, ox + 14f * s, oy + 15f * s); line(ox + 17f * s, oy + 12f * s, ox + 17f * s, oy + 14.5f * s)
-        }
-        fun shield() {
-            val p = androidx.compose.ui.graphics.Path().apply {
-                moveTo(12 * u, 2.5f * u); lineTo(20 * u, 5.5f * u); lineTo(20 * u, 12 * u)
-                cubicTo(20 * u, 17.5f * u, 16.5f * u, 20.5f * u, 12 * u, 22 * u)
-                cubicTo(7.5f * u, 20.5f * u, 4 * u, 17.5f * u, 4 * u, 12 * u); lineTo(4 * u, 5.5f * u); close()
-            }
-            drawPath(p, tint, style = Stroke(w))
-        }
-        when (kind) {
-            Kind.Xpub -> key(0f, 0f, 1f)
-            Kind.Private -> { shield(); key(0.5f, 0f, 0.7f) }
-            Kind.Multisig -> { ring(8f, 9f, 3f); ring(14f, 11f, 3f); ring(11f, 15f, 3f) }
-            Kind.Vault -> {
-                shield()
-                // an atom: a nucleus and three orbits around the centre
-                drawCircle(tint, 1.6f * u, Offset(12 * u, 12.5f * u))
-                for (a in listOf(0f, 60f, 120f)) {
-                    rotate(a, Offset(12 * u, 12.5f * u)) {
-                        drawArc(tint, 0f, 360f, false, topLeft = Offset(6.5f * u, 10.7f * u), size = Size(11f * u, 3.6f * u), style = Stroke(w * 0.75f))
-                    }
-                }
-            }
-        }
-    }
+    androidx.compose.material3.Icon(
+        painter = androidx.compose.ui.res.painterResource(kindDrawable(kind)),
+        contentDescription = null, tint = tint,
+        modifier = Modifier.size(if (kind == Kind.Vault) size else size * 0.82f),
+    )
 }
 
 @Composable
@@ -253,9 +232,9 @@ private fun BtcWalletPage(w: BitcoinWallet) {
             if (showExposed && (v?.exposedCoins?.isNotEmpty() == true)) ExposedPanel(v) { ids ->
                 move = MoveReq(ids, v!!.nextReceive); tab = 2; showExposed = false
             }
-            val tabs = listOf("History", "Receive", "Send", "Coins")
+            val tabs = listOf("History" to R.drawable.btc_history, "Receive" to R.drawable.btc_receive, "Send" to R.drawable.btc_send, "Coins" to R.drawable.btc_coins)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                tabs.forEachIndexed { i, title -> Tab(title, active = tab == i, Modifier.weight(1f)) { if (i != tab) { move = null; bump = null }; tab = i } }
+                tabs.forEachIndexed { i, t -> Tab(t.first, t.second, active = tab == i, Modifier.weight(1f)) { if (i != tab) { move = null; bump = null }; tab = i } }
             }
             when (tab) {
                 0 -> HistoryTab(w, d, v, ctx) { st -> bump = st; move = null; tab = 2 }
@@ -487,14 +466,19 @@ private fun SmallButton(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Tab(title: String, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun Tab(title: String, icon: Int, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Brand.c
-    Box(
+    val fg = if (active) c.onBrass else c.grey
+    Column(
         modifier.clip(RoundedCornerShape(12.dp)).background(if (active) c.brassFill else c.card)
             .then(if (active) Modifier else Modifier.border(1.dp, c.line, RoundedCornerShape(12.dp)))
-            .clickable(onClick = onClick).padding(vertical = 11.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(title, style = Brand.font(13, FontWeight.SemiBold), color = if (active) c.onBrass else c.grey, maxLines = 1) }
+            .clickable(onClick = onClick).padding(vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(icon), contentDescription = null, tint = fg, modifier = Modifier.size(19.dp))
+        Text(title, style = Brand.font(11, FontWeight.SemiBold), color = fg, maxLines = 1)
+    }
 }
 
 /** A row's small round icon: a clock while it waits for a block, then the arrow in or out. */
