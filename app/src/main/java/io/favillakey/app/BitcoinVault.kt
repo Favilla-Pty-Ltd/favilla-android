@@ -64,11 +64,34 @@ fun VaultOpenFlow(w: BitcoinWallet, lock: VaultLock, v: WalletView?, onDone: () 
     var sentId by remember(w.id) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var scanningAnswer by remember(w.id) { mutableStateOf(false) }
+    var remoteSpend by remember(w.id) { mutableStateOf<VaultSpend?>(null) }
+    var remoteDeposit by remember(w.id) { mutableStateOf<ByteArray?>(null) }
+    var scanningFsr by remember(w.id) { mutableStateOf(false) }
     val stopFlag = remember(w.id) { AtomicBoolean(false) }
 
     val coin: Coin? = v?.coins?.maxByOrNull { it.value }
 
     fun depositOf(txid: String): ByteArray? = w.data.txs[txid.lowercase()]?.raw?.let { runCatching { it.unhex() }.getOrNull() }
+
+    // Validate the form and build the spend + deposit (checked as the KEY will), or set `problem` and return null.
+    fun prepare(cn: Coin): Pair<VaultSpend, ByteArray>? {
+        val pay = Script.scriptPubKey(address.trim(), BitcoinNetwork.MAINNET)
+        val deposit = depositOf(cn.txid)
+        if (pay == null) { problem = "That isn't a Bitcoin address."; return null }
+        if (deposit == null) { problem = "This phone does not hold the deposit transaction yet. Re-read from a server (the round arrow on the wallet page), then try again."; return null }
+        val perVb = maxOf(1.0, s.rates.getOrElse(minOf(rate, s.rates.size - 1)) { 1.0 })
+        val prev = runCatching { cn.txid.unhex().reversedArray() }.getOrNull() ?: run { problem = "The coin id could not be read."; return null }
+        val fee = (perVb * VaultSpend.vsize(lock, listOf(TxOut(0L, pay)))).toLong()
+        if (cn.value <= fee + 546) { problem = "The coin is too small to cover the fee."; return null }
+        val sp2 = VaultSpend.make(lock, prev, cn.vout, cn.value, listOf(TxOut(cn.value - fee, pay)))
+            ?: run { problem = "This vault cannot be opened with the engine as it stands."; return null }
+        val dummy = List(lock.h) { VaultSpend.Pick(0, 1) }
+        try { sp2.request(dummy, deposit) } catch (e: VaultSpend.Problem) {
+            problem = "The deposit does not fit (" + e.javaClass.simpleName + "). Re-read from a server, then try again. Nothing was searched."
+            return null
+        }
+        return sp2 to deposit
+    }
 
     // Scanning the KEY's answer.
     if (scanningAnswer) {
@@ -96,6 +119,33 @@ fun VaultOpenFlow(w: BitcoinWallet, lock: VaultLock, v: WalletView?, onDone: () 
                         }
                     } catch (e: VaultSpend.Problem) {
                         problem = "Those openings do not check out (" + e.javaClass.simpleName + "). Nothing was taken or sent."
+                    }
+                }
+            },
+        )
+        return
+    }
+
+    // Scanning the computer's search answer (FSR, remote search by QR).
+    if (scanningFsr) {
+        BtcScanner(
+            prompt = "Scan the answer the computer shows (FVSR).",
+            onCancel = { scanningFsr = false },
+            onResult = { sc ->
+                scanningFsr = false
+                val sp = remoteSpend; val dep = remoteDeposit
+                val fsr = (sc as? Scanned.Ur)?.takeIf { it.type == "bytes" }?.let { URCBOR.decode(it.cbor)?.data }
+                    ?: (sc as? Scanned.Text)?.let { runCatching { it.text.trim().unhex() }.getOrNull() }
+                when {
+                    sp == null || dep == null -> problem = "The job was cleared. Start the remote search again."
+                    fsr == null -> problem = "That code is not the computer's answer."
+                    else -> try {
+                        val taken = sp.taking(fsr)                 // re-solves on the phone; throws on a bad answer
+                        val req = taken.first.request(taken.second, dep)
+                        remoteSpend = null; remoteDeposit = null; problem = null
+                        s.keepVaultRequest(w, req)
+                    } catch (e: VaultSpend.Problem) {
+                        problem = "That answer does not open this vault (" + e.javaClass.simpleName + "). Nothing was kept."
                     }
                 }
             },
@@ -146,6 +196,13 @@ fun VaultOpenFlow(w: BitcoinWallet, lock: VaultLock, v: WalletView?, onDone: () 
                 BrandButton("SCAN THE KEY'S OPENINGS") { problem = null; scanningAnswer = true }
                 BrandButton("START OVER", filled = false) { s.keepVaultRequestClear(w) }
             }
+            remoteSpend != null -> {
+                SectionLabel("Hand the search to your computer")
+                Text("On your computer: the Favilla vault page, Search for a phone. Show it this code (FVSJ: the public lock and this payment, no secrets). When it finds the spend, scan the answer it shows back.", style = Brand.small, color = c.grey)
+                AnimatedQr(plainOnly = true) { n -> UREncoder("bytes", URCBOR.Bytes(remoteSpend!!.job()).encoded(), n) }
+                BrandButton("SCAN THE COMPUTER'S ANSWER") { problem = null; scanningFsr = true }
+                BrandButton("CANCEL", filled = false) { remoteSpend = null; remoteDeposit = null }
+            }
             searching -> {
                 Card {
                     SectionLabel("Searching on this phone")
@@ -185,29 +242,13 @@ fun VaultOpenFlow(w: BitcoinWallet, lock: VaultLock, v: WalletView?, onDone: () 
                 }
                 VaultFeeRow(rate) { rate = it }
                 Text("The fee is final: the KEY's openings commit to the whole payment, so it cannot be raised later.", style = Brand.small, color = c.grey)
-                BrandButton("FIND THE SPEND (on this phone)", enabled = address.isNotBlank() && coin.height != 0) {
-                    problem = null
-                    val pay = Script.scriptPubKey(address.trim(), BitcoinNetwork.MAINNET)
-                    val deposit = depositOf(coin.txid)
-                    when {
-                        pay == null -> problem = "That isn't a Bitcoin address."
-                        deposit == null -> problem = "This phone does not hold the deposit transaction yet. Re-read from a server (the round arrow on the wallet page), then try again."
-                        else -> {
-                            val perVb = maxOf(1.0, s.rates.getOrElse(minOf(rate, s.rates.size - 1)) { 1.0 })
-                            val prev = runCatching { coin.txid.unhex().reversedArray() }.getOrNull()
-                            val sp = if (prev != null) VaultSpend.make(lock, prev, coin.vout, coin.value, listOf(TxOut(0L, pay))) else null
-                            if (sp == null) { problem = "This vault cannot be opened with the engine as it stands."; return@BrandButton }
-                            val fee = (perVb * VaultSpend.vsize(lock, listOf(TxOut(0L, pay)))).toLong()
-                            if (coin.value <= fee + 546) { problem = "The coin is too small to cover the fee."; return@BrandButton }
-                            val outs = listOf(TxOut(coin.value - fee, pay))
-                            val sp2 = VaultSpend.make(lock, prev!!, coin.vout, coin.value, outs)!!
-                            // Check the deposit now, as the KEY will, before a long search.
-                            val dummy = List(lock.h) { VaultSpend.Pick(0, 1) }
-                            try { sp2.request(dummy, deposit) } catch (e: VaultSpend.Problem) {
-                                problem = "The deposit does not fit (" + e.javaClass.simpleName + "). Re-read from a server, then try again. Nothing was searched."
-                                return@BrandButton
-                            }
-                            // Search on the processor.
+                SectionLabel("Find the spend")
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Box(Modifier.weight(1f)) {
+                        BrandButton("ON THIS PHONE", enabled = address.isNotBlank() && coin.height != 0) {
+                            problem = null
+                            val got = prepare(coin) ?: return@BrandButton
+                            val sp2 = got.first; val deposit = got.second
                             searching = true; searched = 0; stopFlag.set(false)
                             scope.launch {
                                 val found = withContext(Dispatchers.Default) {
@@ -227,8 +268,15 @@ fun VaultOpenFlow(w: BitcoinWallet, lock: VaultLock, v: WalletView?, onDone: () 
                             }
                         }
                     }
+                    Box(Modifier.weight(1f)) {
+                        BrandButton("ON MY COMPUTER", filled = false, enabled = address.isNotBlank() && coin.height != 0) {
+                            problem = null
+                            val got = prepare(coin) ?: return@BrandButton
+                            remoteSpend = got.first; remoteDeposit = got.second
+                        }
+                    }
                 }
-                Text("Opening a vault on a computer (remote, by QR or over Nostr) is not built on Android yet. Use the iPhone app for a real level ${lock.level} vault.", style = Brand.small, color = c.brass)
+                Text("On this phone is practical for the sample and low levels; a real level ${lock.level} vault is close to a day here, so hand the search to your computer. The remote search over the Nostr link is not built on Android yet, only the QR way.", style = Brand.small, color = c.brass)
             }
         }
     }
