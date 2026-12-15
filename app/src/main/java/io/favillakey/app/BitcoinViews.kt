@@ -43,6 +43,7 @@ import io.favillakey.protocol.AddressSet
 import io.favillakey.protocol.Amount
 import io.favillakey.protocol.Descriptor
 import io.favillakey.protocol.Exchange
+import io.favillakey.protocol.URCBOR
 import io.favillakey.protocol.VaultLock
 import io.favillakey.protocol.WalletView
 import java.text.SimpleDateFormat
@@ -351,6 +352,10 @@ private fun offered(s: Scanned): List<Exchange.OfferedKey> = when (s) {
     is Scanned.Ur -> Exchange.keys(s.type, s.cbor)
 }
 
+/** The bytes carried by a UR of type "bytes" (the CBOR unwrapped), or null for any other scan. */
+private fun urBytes(s: Scanned): ByteArray? =
+    (s as? Scanned.Ur)?.takeIf { it.type == "bytes" }?.let { URCBOR.decode(it.cbor)?.data }
+
 @Composable
 private fun BtcAddWallet() {
     val c = Brand.c
@@ -370,15 +375,18 @@ private fun BtcAddWallet() {
                 opened(BitcoinStore.add("Favilla KEY", Descriptor.wpkh(k.key), ctx))
             }
             AddKind.Private -> {
-                val cbor = (s as? Scanned.Ur)?.cbor
-                val set = cbor?.let { runCatching { AddressSet.fvab(it) }.getOrNull() }
-                if (set == null) { problem = "That isn't an address batch from the KEY. On the KEY: BITCOIN, Wallets, Export addresses."; return }
+                // The KEY sends address batches as UR "bytes": unwrap the CBOR, then read the FVAB payload.
+                val raw = urBytes(s)
+                val set = if (raw != null && raw.size >= 4 && String(raw.copyOfRange(0, 4), Charsets.US_ASCII) == "FVAB")
+                    runCatching { AddressSet.fvab(raw) }.getOrNull() else null
+                if (set == null) { problem = "That isn't an address batch from the KEY. On the KEY: BITCOIN, Wallets, Single-sig, Send addresses."; return }
                 opened(BitcoinStore.addBatch(set, ctx))
             }
             AddKind.Vault -> {
-                val cbor = (s as? Scanned.Ur)?.cbor
-                val lock = cbor?.let { runCatching { VaultLock.read(it, VaultLock.keyLevels + VaultLock.keyLevelsV2) }.getOrNull() }
-                if (lock == null) { problem = "That isn't a vault's public lock from the KEY."; return }
+                val raw = urBytes(s)
+                val lock = if (raw != null && raw.size >= 4 && String(raw.copyOfRange(0, 4), Charsets.US_ASCII) == "FVPL")
+                    runCatching { VaultLock.read(raw, VaultLock.keyLevels + VaultLock.keyLevelsV2) }.getOrNull() else null
+                if (lock == null) { problem = "That isn't a vault's public lock from the KEY. On the KEY: BITCOIN, Wallets, Single-sig, Quantum vault, Show a vault."; return }
                 opened(BitcoinStore.addVault(lock, ctx))
             }
         }
