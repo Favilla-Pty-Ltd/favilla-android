@@ -78,6 +78,48 @@ private fun kindName(d: Descriptor?): String = when (kindOf(d)) {
     Kind.Xpub -> "Single sig (xpub)"
 }
 
+// A quantum vault's state, as the iPhone app shows it (VaultState): a vault
+// takes one deposit and opens once.
+private enum class VState { Ready, Arriving, Loaded, Open, Spent }
+
+private fun vaultState(w: BitcoinWallet, v: WalletView?): VState? {
+    if (w.parsed?.isVault != true || w.data.syncedAt <= 0 || v == null) return null
+    return when {
+        v.rows.isEmpty() -> VState.Ready
+        v.coins.isEmpty() -> VState.Spent
+        w.vaultTx != null -> VState.Open
+        v.coins.any { it.height == 0 } -> VState.Arriving
+        else -> VState.Loaded
+    }
+}
+
+private fun vStateWord(s: VState) = when (s) {
+    VState.Ready -> "READY"; VState.Arriving -> "ARRIVING"; VState.Loaded -> "LOADED"; VState.Open -> "OPEN, NOT SENT"; VState.Spent -> "SPENT"
+}
+private fun vStateLine(s: VState) = when (s) {
+    VState.Ready -> "Empty. Takes one deposit."
+    VState.Arriving -> "A deposit is waiting for a block."
+    VState.Loaded -> "Holding its coin. Opens once."
+    VState.Open -> "The KEY has opened it. Send the payment now."
+    VState.Spent -> "Opened and spent. Do not pay into it again."
+}
+@Composable
+private fun vStateTint(s: VState) = when (s) {
+    VState.Ready, VState.Arriving -> Brand.c.brass; VState.Loaded -> Brand.c.good; VState.Open -> Brand.c.danger; VState.Spent -> Brand.c.grey
+}
+private fun vStateFilled(s: VState) = s == VState.Loaded || s == VState.Open
+
+@Composable
+private fun VaultPill(s: VState) {
+    val tint = vStateTint(s)
+    Box(
+        Modifier.clip(RoundedCornerShape(50))
+            .then(if (vStateFilled(s)) Modifier.background(tint.copy(alpha = 0.16f)) else Modifier)
+            .border(1.dp, tint.copy(alpha = if (s == VState.Spent) 0.5f else 0.9f), RoundedCornerShape(50))
+            .padding(horizontal = 9.dp, vertical = 3.dp),
+    ) { Text(vStateWord(s), style = Brand.font(10, FontWeight.Bold, 1.4), color = tint, maxLines = 1) }
+}
+
 // The wallet-kind symbols, the exact Lucide-based set the iPhone app draws
 // (scripts/make_btc_icons.py there): drawable/btc_key, _key_shield, _key_ring, _vault.
 private fun kindDrawable(kind: Kind): Int = when (kind) {
@@ -259,20 +301,26 @@ private fun LinkText(label: String, onClick: () -> Unit) {
 private fun WalletRow(w: BitcoinWallet, onClick: () -> Unit) {
     val c = Brand.c
     val d = w.parsed
-    val balance = BitcoinStore.view(w)?.balance ?: 0L
+    val v = BitcoinStore.view(w)
+    val balance = v?.balance ?: 0L
+    val state = vaultState(w, v)
+    val spent = state == VState.Spent
     Card(padding = 0.dp) {
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(c.bg).border(1.dp, c.line, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                KindIcon(kindOf(d), c.brass)
+                KindIcon(kindOf(d), if (spent) c.grey else c.brass)
             }
             Column(Modifier.weight(1f)) {
-                Text(w.name, style = Brand.font(16, FontWeight.SemiBold), color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(kindName(d), style = Brand.small, color = c.grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(w.name, style = Brand.font(16, FontWeight.SemiBold), color = if (spent) c.grey else c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    state?.let { VaultPill(it) }
+                }
+                Text(state?.let { vStateLine(it) } ?: kindName(d), style = Brand.small, color = if (state == VState.Open) c.danger else c.grey, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Column(horizontalAlignment = Alignment.End) {
+            if (!spent) Column(horizontalAlignment = Alignment.End) {
                 Text("${Amount.btc(balance)} BTC", style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
                 BitcoinStore.fiat(balance)?.let { Text(it, style = Brand.small, color = c.grey) }
             }
@@ -327,6 +375,11 @@ private fun BtcWalletPage(w: BitcoinWallet) {
                     Text(w.name, style = Brand.font(18, FontWeight.Bold), color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(kindName(d) + "  ·  KEY ${d?.fingerprint?.hex() ?: ""}", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                vaultState(w, v)?.let {
+                    Spacer(Modifier.height(8.dp))
+                    VaultPill(it)
+                    Text(vStateLine(it), style = Brand.small, color = if (it == VState.Open) c.danger else c.grey, modifier = Modifier.padding(top = 4.dp))
+                }
                 Spacer(Modifier.height(14.dp))
                 Text("${Amount.btc(v?.balance ?: 0L)} BTC", style = Brand.font(34, FontWeight.Bold), color = c.ink)
                 val fiat = BitcoinStore.fiat(v?.balance ?: 0L)
@@ -355,8 +408,11 @@ private fun BtcWalletPage(w: BitcoinWallet) {
             when (tab) {
                 0 -> HistoryTab(w, d, v, ctx) { st -> bump = st; move = null; tab = 2 }
                 1 -> ReceiveTab(d, v)
-                2 -> if (d != null && v != null) BtcSend(w, d, v, move, bump) { move = null; bump = null; tab = 0 }
-                     else Card { Text("Read the wallet from a server first, then you can build a payment.", style = Brand.body, color = c.grey) }
+                2 -> when {
+                    d?.isVault == true -> VaultOpenPanel(w, v)
+                    d != null && v != null -> BtcSend(w, d, v, move, bump) { move = null; bump = null; tab = 0 }
+                    else -> Card { Text("Read the wallet from a server first, then you can build a payment.", style = Brand.body, color = c.grey) }
+                }
                 else -> CoinsTab(v)
             }
             Spacer(Modifier.height(16.dp))
@@ -432,6 +488,16 @@ private fun InfoPanel(w: BitcoinWallet, d: Descriptor?, ctx: android.content.Con
         InfoRow("Kind", kindName(d))
         InfoRow("KEY fingerprint", d?.fingerprint?.hex() ?: "")
         d?.vault?.let { InfoRow("Vault level", "${it.level}" + (if (it.tagged) " (V2)" else "")) }
+        d?.vault?.let { lock ->
+            Spacer(Modifier.height(10.dp))
+            Text("Public lock", style = Brand.small, color = c.grey)
+            Text("Copy it for the KEY's proof tool, to check this vault's lock against the KEY.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 2.dp))
+            Spacer(Modifier.height(6.dp))
+            SmallButton("Copy public lock") {
+                val ur = io.favillakey.protocol.UREncoder("bytes", io.favillakey.protocol.URCBOR.Bytes(lock.serialized).encoded()).nextPart().uppercase()
+                clip.setText(AnnotatedString(ur))
+            }
+        }
         Spacer(Modifier.height(10.dp))
         Text("Descriptor", style = Brand.small, color = c.grey)
         Text(w.descriptor, style = Brand.font(12).copy(fontFamily = FontFamily.Monospace), color = c.ink, modifier = Modifier.padding(top = 4.dp))
@@ -540,6 +606,7 @@ private fun HistoryTab(w: BitcoinWallet, d: Descriptor?, v: WalletView?, ctx: an
 private fun ReceiveTab(d: Descriptor?, v: WalletView?) {
     val c = Brand.c
     val clip = LocalClipboardManager.current
+    if (d?.isVault == true) { VaultReceive(d, v); return }
     var showingAll by remember { mutableStateOf(false) }
     var shownIndex by remember { mutableStateOf<Long?>(null) }
     val index = if (d?.isVault == true) 0L else (shownIndex ?: v?.nextReceive ?: 0L)
@@ -569,6 +636,53 @@ private fun ReceiveTab(d: Descriptor?, v: WalletView?) {
             Spacer(Modifier.height(10.dp))
             Text("Pay this address once. A quantum vault is opened a single time.", style = Brand.small, color = c.brass)
         }
+    }
+}
+
+@Composable
+private fun VaultReceive(d: Descriptor, v: WalletView?) {
+    val c = Brand.c
+    val clip = LocalClipboardManager.current
+    val address = d.address(false, 0L)
+    // Show the one deposit address only until a payment is seen; a vault takes a single deposit.
+    val paid = (v?.rows?.isNotEmpty() == true)
+    SectionLabel("Receive")
+    if (!paid && address != null) {
+        QrImage(address, Modifier.padding(horizontal = 24.dp))
+        Card {
+            Text("The vault's one deposit address", style = Brand.small, color = c.grey)
+            Spacer(Modifier.height(6.dp))
+            Text(address, style = Brand.font(14).copy(fontFamily = FontFamily.Monospace), color = c.ink)
+            Spacer(Modifier.height(12.dp))
+            SmallButton("Copy address") { clip.setText(AnnotatedString(address)) }
+            Spacer(Modifier.height(10.dp))
+            Text("Pay this address once. A quantum vault is opened a single time.", style = Brand.small, color = c.brass)
+        }
+    } else {
+        Card {
+            Text("This vault has taken its deposit", style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
+            Spacer(Modifier.height(6.dp))
+            Text("A quantum vault opens once. Its deposit address is not shown again.", style = Brand.small, color = c.grey)
+            if ((v?.rows?.size ?: 0) > 1) {
+                Spacer(Modifier.height(8.dp))
+                Text("More than one payment has been seen at this vault. Only the first deposit is what the vault opens.", style = Brand.small, color = c.danger)
+            }
+        }
+    }
+}
+
+@Composable
+private fun VaultOpenPanel(w: BitcoinWallet, v: WalletView?) {
+    val c = Brand.c
+    val state = vaultState(w, v)
+    SectionLabel("Open the vault")
+    Card {
+        state?.let {
+            VaultPill(it); Spacer(Modifier.height(8.dp))
+            Text(vStateLine(it), style = Brand.font(15, FontWeight.SemiBold), color = if (it == VState.Open) c.danger else c.ink)
+            Spacer(Modifier.height(8.dp))
+        }
+        Text("A quantum vault is opened by searching for a version of the payment the vault's secrets line up with, then having the KEY prove the openings. On Android that search, and the opening flow, are the next piece of work. For now, open this vault from the iPhone app; this phone watches its state and holds its deposit.", style = Brand.small, color = c.grey)
     }
 }
 
