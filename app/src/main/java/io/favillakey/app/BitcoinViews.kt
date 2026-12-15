@@ -175,6 +175,7 @@ fun BitcoinScreen(m: AppModel) {
 @Composable
 private fun BtcHome(m: AppModel) {
     val c = Brand.c
+    BitcoinStore.rev                                   // refresh balances when a wallet's data changes
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         TopBar(
             left = { BackButton("Back to modes") { m.go(Screen.Home) } },
@@ -374,6 +375,7 @@ private fun BtcWalletPage(w: BitcoinWallet) {
     val ctx = LocalContext.current
     val clip = LocalClipboardManager.current
     val d = w.parsed
+    BitcoinStore.rev                                   // subscribe to data changes only (not the fast status ticks)
     val v = BitcoinStore.view(w)
     var tab by remember(w.id) { mutableStateOf(0) }
     var move by remember(w.id) { mutableStateOf<MoveReq?>(null) }
@@ -438,12 +440,7 @@ private fun BtcWalletPage(w: BitcoinWallet) {
                     Text("${if (u > 0) "+" else "−"}${Amount.sats(kotlin.math.abs(u))} sats unconfirmed", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 4.dp))
                 }
             }
-            SyncChip(w, ctx)
-            if (!BitcoinStore.syncBusy) BitcoinStore.syncError?.let { Text(it, style = Brand.small, color = c.danger) }
-            if (BitcoinStore.live) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(c.good))
-                Text("Live" + (BitcoinStore.liveNote?.let { " · $it" } ?: ""), style = Brand.small, color = c.good)
-            }
+            WalletStatus(w, ctx)
             ChipsRow(d, v, showLow, { showLow = !showLow }, showExposed, { showExposed = !showExposed })
             if (showLow && d?.addresses != null && v != null) LowPanel(d, v, batchProblem) { scanningBatch = true }
             if (showExposed && (v?.exposedCoins?.isNotEmpty() == true)) ExposedPanel(v) { ids ->
@@ -475,6 +472,19 @@ private val rowTimeFmt = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.UK)
 private fun syncedText(w: BitcoinWallet): String {
     if (w.data.syncedAt == 0) return "Not read from a server yet"
     return "Read " + syncTimeFmt.format(Date(w.data.syncedAt * 1000L)) + (if (w.data.tip > 0) "  ·  block ${w.data.tip}" else "")
+}
+
+/** The status lines (read chip, sync error, Live). Isolated so the fast-changing live/sync fields recompose only
+ *  this small block, not the whole wallet page. */
+@Composable
+private fun WalletStatus(w: BitcoinWallet, ctx: android.content.Context) {
+    val c = Brand.c
+    SyncChip(w, ctx)
+    if (!BitcoinStore.syncBusy) BitcoinStore.syncError?.let { Text(it, style = Brand.small, color = c.danger) }
+    if (BitcoinStore.live) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(c.good))
+        Text("Live" + (BitcoinStore.liveNote?.let { " · $it" } ?: ""), style = Brand.small, color = c.good)
+    }
 }
 
 /** The read status, tappable to read the wallet again. */

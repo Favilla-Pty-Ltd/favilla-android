@@ -81,7 +81,7 @@ object BitcoinLive {
             if (w.data.histories == null) runCatching { WalletSync.sync(d, w.data, conn, now) {} }
             val st = runCatching { WalletSync.subscribe(d, w.data, conn) }.getOrNull() ?: continue
             for ((h, s) in st) { scriptWallet[h] = w; status[h] = s }
-            BitcoinStore.invalidateView(w.id)
+            BitcoinStore.walletChanged(w)
         }
         runCatching { conn.call("blockchain.headers.subscribe", emptyList()) }
         BitcoinStore.persistNow()
@@ -114,7 +114,7 @@ object BitcoinLive {
                     val before = BitcoinStore.view(w)?.balance ?: 0L
                     val grew = runCatching { WalletSync.refresh(d, w.data, h, conn) }.getOrDefault(false)
                     if (grew) runCatching { WalletSync.subscribe(d, w.data, conn) }.getOrNull()?.forEach { (hh, ss) -> scriptWallet[hh] = w; status[hh] = ss }
-                    BitcoinStore.invalidateView(w.id)
+                    BitcoinStore.walletChanged(w)
                     BitcoinStore.persistNow()
                     val after = BitcoinStore.view(w)?.balance ?: 0L
                     BitcoinStore.liveNote = when {
@@ -127,7 +127,7 @@ object BitcoinLive {
                 for (height in headers) {
                     if (!running || conn.closed) break
                     var moved = false
-                    for (w in BitcoinStore.wallets.toList()) if (height > w.data.tip) { WalletSync.newTip(w.data, height); BitcoinStore.invalidateView(w.id); moved = true }
+                    for (w in BitcoinStore.wallets.toList()) if (height > w.data.tip) { WalletSync.newTip(w.data, height); BitcoinStore.walletChanged(w); moved = true }
                     if (moved) { BitcoinStore.persistNow(); BitcoinStore.liveNote = "New block $height" }
                 }
             },

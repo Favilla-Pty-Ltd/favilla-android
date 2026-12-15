@@ -67,19 +67,34 @@ object BitcoinStore {
     fun liveServers(): List<ElectrumServer> = serversToTry()
     fun invalidateView(id: String) { viewCache.remove(id) }
 
+    /** Bumped whenever a wallet's data changes. A page reads it once to subscribe to data changes, so it does NOT
+     *  have to read the fast-changing status fields (live, liveNote, sync progress) and recompose on every tick. */
+    var rev by mutableStateOf(0)
+
+    /** A wallet's data changed: drop and rebuild its view off the caller's thread (so the next composition reads a
+     *  ready view instead of rebuilding a 300-address view on the main thread), then signal the change. */
+    fun walletChanged(w: BitcoinWallet) {
+        viewCache.remove(w.id)
+        runCatching { view(w) }          // pre-warm the cache on this (usually background) thread
+        rev++
+    }
+
     // ---- Live updates (BitcoinLive keeps one line open while BITCOIN is on screen; firmware issue #118)
     var live by mutableStateOf(false)
     var liveNote by mutableStateOf<String?>(null)
 
     val currencies = listOf("AUD", "USD", "EUR", "GBP", "CAD", "CHF", "JPY")
 
-    private val viewCache = HashMap<String, Pair<WalletData, WalletView>>()
-    private val viewOf = HashMap<String, String>()
+    // Concurrent: view() rebuilds and caches from background threads (live updates, sync) as well as the main thread.
+    private val viewCache = java.util.concurrent.ConcurrentHashMap<String, Pair<WalletData, WalletView>>()
+    private val viewOf = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** The wallet as the screens read it, worked out from its descriptor and stored transactions; cached. */
     fun view(w: BitcoinWallet): WalletView? {
         val cached = viewCache[w.id]
-        if (cached != null && cached.first == w.data && viewOf[w.id] == w.descriptor) return cached.second
+        // Identity, not structural: w.data is mutated in place, and comparing the maps structurally could race a
+        // background mutation. walletChanged() drops the entry whenever the data changes, so identity is enough.
+        if (cached != null && cached.first === w.data && viewOf[w.id] == w.descriptor) return cached.second
         val d = w.parsed ?: return null
         val v = WalletView(d, w.data)
         viewCache[w.id] = w.data to v
@@ -125,7 +140,7 @@ object BitcoinStore {
             if (held.fingerprint.contentEquals(set.fingerprint)) {
                 held.merge(set)
                 w.descriptor = Descriptor.addressOnly(held).textWithChecksum
-                viewCache.remove(w.id)
+                walletChanged(w)
                 ctx?.let { persist(it) }
                 return w
             }
@@ -179,9 +194,7 @@ object BitcoinStore {
     fun persist(ctx: Context) {
         if (loadedDemo != null) return
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val lines = wallets.joinToString("\n") { "${it.id}$SEP${it.name.replace(SEP, " ").replace("\n", " ")}$SEP${it.descriptor}" }
-        val serverText = server?.let { (if (it.tls) "ssl://" else "tcp://") + it.host + ":" + it.port } ?: ""
-        val e = p.edit().putString("wallets", lines).putString("currency", currency).putString("server", serverText)
+        val e = metaEdit(p)
         for (w in wallets) {
             e.putString("data_${w.id}", writeData(w.data))
             e.putString("vreq_${w.id}", w.vaultRequest?.hex() ?: "")
@@ -190,11 +203,21 @@ object BitcoinStore {
         e.apply()
     }
 
+    private fun metaEdit(p: android.content.SharedPreferences): android.content.SharedPreferences.Editor {
+        val lines = wallets.joinToString("\n") { "${it.id}$SEP${it.name.replace(SEP, " ").replace("\n", " ")}$SEP${it.descriptor}" }
+        val serverText = server?.let { (if (it.tls) "ssl://" else "tcp://") + it.host + ":" + it.port } ?: ""
+        return p.edit().putString("wallets", lines).putString("currency", currency).putString("server", serverText)
+    }
+
+    /** Light save: the wallet names/descriptors, currency and server only (no transaction data). For rename and
+     *  other metadata changes, so typing a name does not re-serialize every wallet's data on each keystroke. */
+    fun persistMeta(ctx: Context) { if (loadedDemo == null) metaEdit(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)).apply() }
+
     /** Keep a vault's found request, and persist it: the KEY's never-twice record is of this exact request, so the
      *  same one must be shown again and no other searched for while it stands. */
-    fun keepVaultRequest(w: BitcoinWallet, req: ByteArray) { w.vaultRequest = req; viewCache.remove(w.id); persistNow() }
-    fun keepVaultTx(w: BitcoinWallet, tx: ByteArray) { w.vaultTx = tx; viewCache.remove(w.id); persistNow() }
-    fun keepVaultRequestClear(w: BitcoinWallet) { w.vaultRequest = null; w.vaultTx = null; viewCache.remove(w.id); persistNow() }
+    fun keepVaultRequest(w: BitcoinWallet, req: ByteArray) { w.vaultRequest = req; walletChanged(w); persistNow() }
+    fun keepVaultTx(w: BitcoinWallet, tx: ByteArray) { w.vaultTx = tx; walletChanged(w); persistNow() }
+    fun keepVaultRequestClear(w: BitcoinWallet) { w.vaultRequest = null; w.vaultTx = null; walletChanged(w); persistNow() }
 
     /** The last-read wallet data as JSON (org.json is built into Android). Raw transactions are hex, so no escaping worries. */
     private fun writeData(d: WalletData): String {
@@ -229,16 +252,16 @@ object BitcoinStore {
         return d
     }
 
-    fun setCurrency(value: String, ctx: Context) { currency = value; price = null; priceProblem = null; persist(ctx); refreshPrice(force = true) }
+    fun setCurrency(value: String, ctx: Context) { currency = value; price = null; priceProblem = null; persistMeta(ctx); refreshPrice(force = true) }
 
     /** Choose the owner's own server, or null to go back to the public ones. */
-    fun setServer(s: ElectrumServer?, ctx: Context) { server = s; persist(ctx); syncError = null; syncNote = null }
+    fun setServer(s: ElectrumServer?, ctx: Context) { server = s; persistMeta(ctx); syncError = null; syncNote = null }
 
     /** The owner said each KEY has registered this multisig wallet. */
-    fun setRegistered(w: BitcoinWallet, ctx: Context) { w.registered = true; persist(ctx) }
+    fun setRegistered(w: BitcoinWallet, ctx: Context) { w.registered = true; persistMeta(ctx) }
 
     /** Rename a wallet (blank keeps the old name). */
-    fun rename(w: BitcoinWallet, name: String, ctx: Context) { val t = name.trim(); if (t.isNotEmpty()) { w.name = t; persist(ctx) } }
+    fun rename(w: BitcoinWallet, name: String, ctx: Context) { val t = name.trim(); if (t.isNotEmpty()) { w.name = t; persistMeta(ctx) } }
 
     // ---- Price (mempool.space's public list), only when a currency is chosen, at most every ten minutes.
     // The request names no wallet and no address: the site sees only that this phone asked for the price.
@@ -315,7 +338,7 @@ object BitcoinStore {
                     // A static note, not the per-address progress: updating it per address recomposed the whole page.
                     WalletSync.sync(d, w.data, conn, now = (System.currentTimeMillis() / 1000).toInt()) {}
                     runCatching { rates = WalletSync.feeRates(conn) }
-                    viewCache.remove(w.id)                 // the data was changed in place; drop the cached view
+                    walletChanged(w)                       // rebuild the view off this background thread and signal the change
                     persistNow()                           // keep the on-disk cache current
                     syncNote = "Synced via ${server.host}" + (if (conn.pinned) " · pinned certificate" else "")
                     conn.close(); syncBusy = false
