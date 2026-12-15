@@ -312,11 +312,11 @@ private fun SmallButton(label: String, onClick: () -> Unit) {
 private fun Tab(title: String, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Brand.c
     Box(
-        modifier.clip(RoundedCornerShape(12.dp)).background(if (active) Brand.brassFill else c.card)
+        modifier.clip(RoundedCornerShape(12.dp)).background(if (active) c.brassFill else c.card)
             .then(if (active) Modifier else Modifier.border(1.dp, c.line, RoundedCornerShape(12.dp)))
             .clickable(onClick = onClick).padding(vertical = 11.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(title, style = Brand.font(13, FontWeight.SemiBold), color = if (active) Brand.onBrass else c.grey, maxLines = 1) }
+    ) { Text(title, style = Brand.font(13, FontWeight.SemiBold), color = if (active) c.onBrass else c.grey, maxLines = 1) }
 }
 
 private val dateFmt = SimpleDateFormat("d MMM yyyy", Locale.UK)
