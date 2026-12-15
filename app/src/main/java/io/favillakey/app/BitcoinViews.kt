@@ -361,8 +361,32 @@ private fun BtcWalletPage(w: BitcoinWallet) {
     var showInfo by remember(w.id) { mutableStateOf(false) }
     var showLow by remember(w.id) { mutableStateOf(false) }
     var showExposed by remember(w.id) { mutableStateOf(false) }
+    var scanningBatch by remember(w.id) { mutableStateOf(false) }
+    var batchProblem by remember(w.id) { mutableStateOf<String?>(null) }
     // Read the wallet from a server the first time it is opened (unless it is a demo wallet); get the price for fiat.
     androidx.compose.runtime.LaunchedEffect(w.id) { if (w.data.txs.isEmpty()) BitcoinStore.syncOpen(ctx); BitcoinStore.refreshPrice() }
+
+    if (scanningBatch) {
+        val k = d?.addresses?.nextBatch ?: 0L
+        BtcScanner(
+            prompt = "On the KEY: BITCOIN, Wallets, Single-sig, Send addresses, batch ${k * 100} to ${k * 100 + 99}. Scan its code.",
+            onCancel = { scanningBatch = false },
+            onResult = { s ->
+                scanningBatch = false
+                val raw = urBytes(s)
+                val set = if (raw != null && raw.size >= 4 && String(raw.copyOfRange(0, 4), Charsets.US_ASCII) == "FVAB")
+                    runCatching { AddressSet.fvab(raw) }.getOrNull() else null
+                val held = d?.addresses
+                when {
+                    set == null -> batchProblem = "That isn't an address batch from the KEY. On the KEY: BITCOIN, Wallets, Single-sig, Send addresses."
+                    held == null || !set.fingerprint.contentEquals(held.fingerprint) -> batchProblem = "That batch is from a different KEY, so it does not belong to this wallet."
+                    else -> { batchProblem = null; BitcoinStore.addBatch(set, ctx); BitcoinStore.invalidateView(w.id); BitcoinStore.syncOpen(ctx) }
+                }
+            },
+        )
+        return
+    }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         TopBar(
             left = { BackButton("Back to wallets") { BitcoinStore.clearSyncStatus(); BitcoinStore.open = null } },
@@ -397,7 +421,7 @@ private fun BtcWalletPage(w: BitcoinWallet) {
             }
             ChipsRow(d, v, showLow, { showLow = !showLow }, showExposed, { showExposed = !showExposed })
             if (showInfo) InfoPanel(w, d, ctx, clip)
-            if (showLow && d?.addresses != null && v != null) LowPanel(d, v)
+            if (showLow && d?.addresses != null && v != null) LowPanel(d, v, batchProblem) { scanningBatch = true }
             if (showExposed && (v?.exposedCoins?.isNotEmpty() == true)) ExposedPanel(v) { ids ->
                 move = MoveReq(ids, v!!.nextReceive); tab = 2; showExposed = false
             }
@@ -534,16 +558,19 @@ private fun InfoRow(label: String, value: String) {
 }
 
 @Composable
-private fun LowPanel(d: Descriptor, v: WalletView) {
+private fun LowPanel(d: Descriptor, v: WalletView, problem: String?, onScan: () -> Unit) {
     val c = Brand.c
     val set = d.addresses ?: return
     val k = set.nextBatch
     Card {
         SectionLabel("Addresses")
         Spacer(Modifier.height(6.dp))
-        Text("This wallet holds the addresses the KEY has sent, not the key that makes them. When it runs low, add the next batch.", style = Brand.body, color = c.grey)
+        Text("This wallet holds the addresses the KEY has sent, not the key that makes them. When it runs low, scan the next batch from the KEY.", style = Brand.body, color = c.grey)
         Spacer(Modifier.height(8.dp))
-        Text("On the KEY: BITCOIN, Wallets, Single-sig, Send addresses, then batch ${k} (addresses ${k * 100} to ${k * 100 + 99}). Scan it from Add a wallet, Single sig (private). It merges with this wallet.", style = Brand.small, color = c.grey)
+        Text("On the KEY: BITCOIN, Wallets, Single-sig, Send addresses, then batch ${k * 100} to ${k * 100 + 99}. It merges with this wallet.", style = Brand.small, color = c.grey)
+        problem?.let { Spacer(Modifier.height(8.dp)); Text(it, style = Brand.small, color = c.danger) }
+        Spacer(Modifier.height(12.dp))
+        BrandButton("SCAN THE NEXT BATCH") { onScan() }
     }
 }
 
