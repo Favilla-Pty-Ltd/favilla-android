@@ -376,7 +376,7 @@ private fun BtcWalletPage(w: BitcoinWallet) {
     var tab by remember(w.id) { mutableStateOf(0) }
     var move by remember(w.id) { mutableStateOf<MoveReq?>(null) }
     var bump by remember(w.id) { mutableStateOf<Spend.Stuck?>(null) }
-    var showInfo by remember(w.id) { mutableStateOf(false) }
+    var showInfo by remember(w.id) { mutableStateOf(BitcoinStore.infoDemo) }
     var showLow by remember(w.id) { mutableStateOf(false) }
     var showExposed by remember(w.id) { mutableStateOf(false) }
     var scanningBatch by remember(w.id) { mutableStateOf(false) }
