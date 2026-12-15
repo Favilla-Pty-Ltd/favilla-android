@@ -61,6 +61,13 @@ object BitcoinStore {
     var server by mutableStateOf<ElectrumServer?>(null)
     val usingPublic: Boolean get() = server == null
     private fun serversToTry(): List<ElectrumServer> = server?.let { listOf(it) } ?: ElectrumServer.publicServers
+    /** The servers BitcoinLive should try, in order (the owner's own, else the public ones). */
+    fun liveServers(): List<ElectrumServer> = serversToTry()
+    fun invalidateView(id: String) { viewCache.remove(id) }
+
+    // ---- Live updates (BitcoinLive keeps one line open while BITCOIN is on screen; firmware issue #118)
+    var live by mutableStateOf(false)
+    var liveNote by mutableStateOf<String?>(null)
 
     val currencies = listOf("AUD", "USD", "EUR", "GBP", "CAD", "CHF", "JPY")
 

@@ -72,6 +72,9 @@ class ElectrumConnection(val server: ElectrumServer, private val ctx: Context) :
     private var nextId = 1
     private val waiting = ConcurrentHashMap<Int, CompletableDeferred<Any?>>()
     @Volatile private var closedWhy: String? = null
+    /** Set to receive subscription pushes (scripthash status, new headers); the reader calls it off the IO thread. */
+    @Volatile var onNotification: ((method: String, params: List<Any?>) -> Unit)? = null
+    val closed: Boolean get() = closedWhy != null
     /** True when the server's certificate is its own (remembered), rather than one in the system trust store. */
     var pinned = false
         private set
@@ -100,7 +103,15 @@ class ElectrumConnection(val server: ElectrumServer, private val ctx: Context) :
                     if (line.isBlank()) continue
                     val o = runCatching { JSONObject(line) }.getOrNull() ?: continue
                     val id = if (o.has("id") && !o.isNull("id")) o.optInt("id", -1) else -1
-                    if (id < 0) continue              // a notification (no id): live push lands here later
+                    if (id < 0) {                     // a subscription notification (no id): method + params
+                        val method = o.optString("method", "")
+                        if (method.isNotBlank()) {
+                            val arr = o.optJSONArray("params")
+                            val params = if (arr == null) emptyList() else (jsonToKotlin(arr) as? List<Any?> ?: emptyList())
+                            runCatching { onNotification?.invoke(method, params) }
+                        }
+                        continue
+                    }
                     val k = waiting.remove(id) ?: continue
                     val err = o.opt("error")
                     if (err != null && err != JSONObject.NULL) {

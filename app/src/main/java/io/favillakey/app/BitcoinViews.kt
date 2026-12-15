@@ -106,6 +106,20 @@ fun BitcoinScreen(m: AppModel) {
     val s = BitcoinStore
     val ctx = LocalContext.current
     androidx.compose.runtime.LaunchedEffect(Unit) { s.ensureLoaded(ctx) }
+    // Keep a live line to the server open while BITCOIN is on screen and the app is in front.
+    val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            when (e) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> BitcoinLive.start(ctx)
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> BitcoinLive.stop()
+                else -> {}
+            }
+        }
+        owner.lifecycle.addObserver(obs)
+        BitcoinLive.start(ctx)
+        onDispose { owner.lifecycle.removeObserver(obs); BitcoinLive.stop() }
+    }
     when {
         s.open != null -> BtcWalletPage(s.open!!)
         s.adding -> BtcAddWallet()
@@ -193,6 +207,16 @@ private fun BtcSettings() {
         } else {
             Text("Choose one to see amounts in it and to type a payment in it.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 6.dp))
         }
+    }
+    // Updates
+    Card {
+        Text("Updates", style = Brand.small, color = c.grey)
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(if (s.live) c.good else c.faint))
+            Text(if (s.live) "Live while Favilla is open" else if (s.wallets.isEmpty()) "Starts with your first wallet" else "Connecting", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+        }
+        Text("While BITCOIN is on the screen the server tells this phone the moment a payment arrives or confirms, as Sparrow does. Nothing to press.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp))
     }
     LaunchedEffect(Unit) { s.refreshPrice() }
     if (showServer) ServerDialog(onClose = { showServer = false })
@@ -314,6 +338,10 @@ private fun BtcWalletPage(w: BitcoinWallet) {
             }
             SyncChip(w, ctx)
             if (!BitcoinStore.syncBusy) BitcoinStore.syncError?.let { Text(it, style = Brand.small, color = c.danger) }
+            if (BitcoinStore.live) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(c.good))
+                Text("Live" + (BitcoinStore.liveNote?.let { " · $it" } ?: ""), style = Brand.small, color = c.good)
+            }
             ChipsRow(d, v, showLow, { showLow = !showLow }, showExposed, { showExposed = !showExposed })
             if (showInfo) InfoPanel(w, d, ctx, clip)
             if (showLow && d?.addresses != null && v != null) LowPanel(d, v)
@@ -410,7 +438,7 @@ private fun InfoPanel(w: BitcoinWallet, d: Descriptor?, ctx: android.content.Con
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SmallButton("Copy descriptor") { clip.setText(AnnotatedString(w.descriptor)) }
-            SmallButton("Remove wallet") { BitcoinStore.remove(w, ctx) }
+            SmallButton("Remove wallet") { BitcoinStore.remove(w, ctx); BitcoinLive.restart(ctx) }
         }
         Spacer(Modifier.height(8.dp))
         Text("Watch-only. The KEY holds the keys and signs by QR, with its radios off.", style = Brand.small, color = c.grey)
@@ -743,7 +771,7 @@ private fun BtcAddWallet() {
     var cosigners by remember { mutableStateOf(listOf<DescriptorKey>()) }
     var threshold by remember { mutableStateOf(2) }
 
-    fun opened(w: BitcoinWallet) { BitcoinStore.adding = false; BitcoinStore.open = w }
+    fun opened(w: BitcoinWallet) { BitcoinStore.adding = false; BitcoinStore.open = w; BitcoinLive.restart(ctx) }
 
     fun gotCosigner(s: Scanned) {
         scanCosigner = false
