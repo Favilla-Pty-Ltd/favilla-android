@@ -4,6 +4,7 @@
 // wallet page; receive/send/coins/add and the vault pages follow).
 package io.favillakey.app
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -164,6 +165,7 @@ fun BitcoinScreen(m: AppModel) {
         onDispose { owner.lifecycle.removeObserver(obs); BitcoinLive.stop() }
     }
     when {
+        s.infoFor != null -> WalletInfoPage(s.infoFor!!)
         s.open != null -> BtcWalletPage(s.open!!)
         s.adding -> BtcAddWallet()
         else -> BtcHome(m)
@@ -376,14 +378,18 @@ private fun BtcWalletPage(w: BitcoinWallet) {
     var tab by remember(w.id) { mutableStateOf(0) }
     var move by remember(w.id) { mutableStateOf<MoveReq?>(null) }
     var bump by remember(w.id) { mutableStateOf<Spend.Stuck?>(null) }
-    var showInfo by remember(w.id) { mutableStateOf(BitcoinStore.infoDemo) }
     var showLow by remember(w.id) { mutableStateOf(false) }
     var showExposed by remember(w.id) { mutableStateOf(false) }
     var scanningBatch by remember(w.id) { mutableStateOf(false) }
     var batchProblem by remember(w.id) { mutableStateOf<String?>(null) }
     // Read the wallet from a server the first time it is opened (unless it is a demo wallet); get the price for fiat.
-    // Show the last-read data at once (it is cached), then refresh from a server in the background.
-    androidx.compose.runtime.LaunchedEffect(w.id) { BitcoinStore.syncOpen(ctx); BitcoinStore.refreshPrice() }
+    // Show the last-read data at once (it is cached); refresh from a server only if it has never been read or is
+    // stale. Live updates keeps it current while the page is on screen, so re-reading on every open is unneeded churn.
+    androidx.compose.runtime.LaunchedEffect(w.id) {
+        val stale = w.data.syncedAt == 0 || (System.currentTimeMillis() / 1000).toInt() - w.data.syncedAt > 120
+        if (stale) BitcoinStore.syncOpen(ctx)
+        BitcoinStore.refreshPrice()
+    }
 
     if (scanningBatch) {
         val k = d?.addresses?.nextBatch ?: 0L
@@ -409,7 +415,7 @@ private fun BtcWalletPage(w: BitcoinWallet) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         TopBar(
             left = { BackButton("Back to wallets") { BitcoinStore.clearSyncStatus(); BitcoinStore.open = null } },
-            right = { RoundButton(label = "Wallet details", onClick = { showInfo = !showInfo }) { Icon(Glyph.Info, c.brass, 20.dp) } },
+            right = { RoundButton(label = "Wallet details", onClick = { BitcoinStore.infoFor = w }) { Icon(Glyph.Info, c.brass, 20.dp) } },
         )
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
@@ -439,7 +445,6 @@ private fun BtcWalletPage(w: BitcoinWallet) {
                 Text("Live" + (BitcoinStore.liveNote?.let { " · $it" } ?: ""), style = Brand.small, color = c.good)
             }
             ChipsRow(d, v, showLow, { showLow = !showLow }, showExposed, { showExposed = !showExposed })
-            if (showInfo) InfoPanel(w, d, ctx, clip)
             if (showLow && d?.addresses != null && v != null) LowPanel(d, v, batchProblem) { scanningBatch = true }
             if (showExposed && (v?.exposedCoins?.isNotEmpty() == true)) ExposedPanel(v) { ids ->
                 move = MoveReq(ids, v!!.nextReceive); tab = 2; showExposed = false
@@ -523,12 +528,19 @@ private fun Chip(text: String, alert: Boolean, open: Boolean, onClick: () -> Uni
 }
 
 @Composable
-private fun InfoPanel(w: BitcoinWallet, d: Descriptor?, ctx: android.content.Context, clip: androidx.compose.ui.platform.ClipboardManager) {
+private fun WalletInfoPage(w: BitcoinWallet) {
     val c = Brand.c
+    val ctx = LocalContext.current
+    val clip = LocalClipboardManager.current
+    val d = w.parsed
     var name by remember(w.id) { mutableStateOf(w.name) }
     var sure by remember(w.id) { mutableStateOf(false) }
+    BackHandler(enabled = true) { BitcoinStore.infoFor = null }
 
-    SectionLabel("Wallet details")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        TopBar(left = { BackButton("Back to wallet") { BitcoinStore.infoFor = null } })
+        Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Wallet details", style = Brand.headline, color = c.ink, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
     // Name (editable, saved as you type)
     Card { Field("Name", name, { name = it; BitcoinStore.rename(w, it, ctx) }) }
 
@@ -601,13 +613,16 @@ private fun InfoPanel(w: BitcoinWallet, d: Descriptor?, ctx: android.content.Con
         }
     }
 
-    // Remove (two taps).
-    Text(
-        if (sure) "Tap again to remove it from this phone" else "Remove this wallet",
-        style = Brand.font(15, FontWeight.SemiBold), color = c.danger,
-        modifier = Modifier.clickable { if (sure) { BitcoinStore.remove(w, ctx); BitcoinLive.restart(ctx) } else sure = true },
-    )
-    Text("Removing it here forgets the watch-only copy. The bitcoin stays where it is, under the keys on your KEY.", style = Brand.small, color = c.grey)
+            // Remove (two taps).
+            Text(
+                if (sure) "Tap again to remove it from this phone" else "Remove this wallet",
+                style = Brand.font(15, FontWeight.SemiBold), color = c.danger,
+                modifier = Modifier.clickable { if (sure) { BitcoinStore.infoFor = null; BitcoinStore.open = null; BitcoinStore.remove(w, ctx); BitcoinLive.restart(ctx) } else sure = true },
+            )
+            Text("Removing it here forgets the watch-only copy. The bitcoin stays where it is, under the keys on your KEY.", style = Brand.small, color = c.grey)
+            Spacer(Modifier.height(16.dp))
+        }
+    }
 }
 
 @Composable

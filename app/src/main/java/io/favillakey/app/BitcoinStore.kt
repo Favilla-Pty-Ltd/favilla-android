@@ -52,6 +52,7 @@ object BitcoinStore {
     val wallets = mutableStateListOf<BitcoinWallet>()
     /** The wallet the owner has opened, or null on the BITCOIN home page. */
     var open by mutableStateOf<BitcoinWallet?>(null)
+    var infoFor by mutableStateOf<BitcoinWallet?>(null)       // the wallet whose details page is showing
     var adding by mutableStateOf(false)
     /** The owner's currency for showing amounts ("AUD", "USD"...), or "" for none (then no price is ever fetched). */
     var currency by mutableStateOf("")
@@ -69,8 +70,6 @@ object BitcoinStore {
     // ---- Live updates (BitcoinLive keeps one line open while BITCOIN is on screen; firmware issue #118)
     var live by mutableStateOf(false)
     var liveNote by mutableStateOf<String?>(null)
-    /** Demo only: open the wallet with its details panel already showing (sample run btc-wallet-info). */
-    var infoDemo = false
 
     val currencies = listOf("AUD", "USD", "EUR", "GBP", "CAD", "CHF", "JPY")
 
@@ -100,7 +99,7 @@ object BitcoinStore {
     private var loadedDemo: String? = null
     private var loaded = false
 
-    fun reset() { wallets.clear(); open = null; adding = false; currency = ""; price = null; priceProblem = null; server = null; infoDemo = false; viewCache.clear(); viewOf.clear(); loadedDemo = null }
+    fun reset() { wallets.clear(); open = null; infoFor = null; adding = false; currency = ""; price = null; priceProblem = null; server = null; viewCache.clear(); viewOf.clear(); loadedDemo = null }
 
     // ---- Adding wallets (from a scan or a paste)
 
@@ -312,7 +311,9 @@ object BitcoinStore {
                     syncNote = "Connecting to ${server.host}…"
                     conn = ElectrumConnection(server, ctx)
                     conn.open()
-                    WalletSync.sync(d, w.data, conn, now = (System.currentTimeMillis() / 1000).toInt()) { note -> syncNote = note }
+                    syncNote = "Reading from ${server.host}…"
+                    // A static note, not the per-address progress: updating it per address recomposed the whole page.
+                    WalletSync.sync(d, w.data, conn, now = (System.currentTimeMillis() / 1000).toInt()) {}
                     runCatching { rates = WalletSync.feeRates(conn) }
                     viewCache.remove(w.id)                 // the data was changed in place; drop the cached view
                     persistNow()                           // keep the on-disk cache current
@@ -388,7 +389,7 @@ object BitcoinStore {
         data.syncedAt = 1_795_910_000
         wallets.add(BitcoinWallet("demo-single", "Favilla KEY", d.textWithChecksum, data))
         if (mode == "btc-wallet" || mode == "btc-wallet-info") open = wallets.first()
-        if (mode == "btc-wallet-info") infoDemo = true
+        if (mode == "btc-wallet-info") infoFor = wallets.first()
         if (mode == "btc-add") adding = true
     }
 

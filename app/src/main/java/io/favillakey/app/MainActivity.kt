@@ -147,13 +147,14 @@ class MainActivity : ComponentActivity() {
                         Screen.Settings -> SettingsScreen(model, providerOn = providerOn(), openProviderSettings = ::openProviderSettings)
                     }
                 }
-                val inBitcoin = model.screen == Screen.Bitcoin && (BitcoinStore.open != null || BitcoinStore.adding)
+                val inBitcoin = model.screen == Screen.Bitcoin && (BitcoinStore.open != null || BitcoinStore.adding || BitcoinStore.infoFor != null)
                 BackHandler(enabled = model.screen != Screen.Home || model.switchTo != 0 || model.open != null || model.adding || model.folderShown || inBitcoin) {
                     when {
                         model.switchTo != 0 -> model.switchTo = 0
                         model.folderShown -> model.closeFolder()
                         model.open != null -> model.open = null
                         model.adding -> model.adding = false
+                        model.screen == Screen.Bitcoin && BitcoinStore.infoFor != null -> BitcoinStore.infoFor = null
                         model.screen == Screen.Bitcoin && BitcoinStore.open != null -> BitcoinStore.open = null
                         model.screen == Screen.Bitcoin && BitcoinStore.adding -> BitcoinStore.adding = false
                         else -> model.go(Screen.Home)
