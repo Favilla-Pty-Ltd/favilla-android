@@ -432,7 +432,11 @@ private fun BtcWalletPage(w: BitcoinWallet) {
                     Text(vStateLine(it), style = Brand.small, color = if (it == VState.Open) c.danger else c.grey, modifier = Modifier.padding(top = 4.dp))
                 }
                 Spacer(Modifier.height(14.dp))
-                Text("${Amount.btc(v?.balance ?: 0L)} BTC", style = Brand.font(34, FontWeight.Bold), color = c.ink)
+                // The amount with a smaller brass BTC beside it, on one baseline (as on iPhone).
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(Amount.btc(v?.balance ?: 0L), style = Brand.font(34, FontWeight.Bold), color = c.ink, maxLines = 1, modifier = Modifier.alignByBaseline())
+                    Text("BTC", style = Brand.font(14, FontWeight.SemiBold, 1.5), color = c.brass, modifier = Modifier.alignByBaseline())
+                }
                 val fiat = BitcoinStore.fiat(v?.balance ?: 0L)
                 Text("${Amount.sats(v?.balance ?: 0L)} sats" + (fiat?.let { "  ·  $it" } ?: ""), style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 2.dp))
                 if ((v?.unconfirmed ?: 0L) != 0L) {
