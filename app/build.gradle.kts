@@ -61,4 +61,5 @@ dependencies {
     // Camera QR scanner for BITCOIN mode (reads the KEY's export and PSBT codes); also encodes QR for Receive.
     // Offline, no Google Play services; pulls com.google.zxing:core transitively for encoding.
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 }

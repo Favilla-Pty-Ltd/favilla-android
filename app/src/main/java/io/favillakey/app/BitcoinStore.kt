@@ -329,6 +329,32 @@ object BitcoinStore {
     /** Called when a wallet is closed, so a stale status line does not carry to the next one. */
     fun clearSyncStatus() { syncJob?.cancel(); syncBusy = false; syncNote = null; syncError = null }
 
+    /** Read every wallet once from a server (for the background check). Returns the names of wallets whose balance
+     *  changed. No UI state is touched; the data is persisted. Never names an amount to the caller. */
+    suspend fun backgroundCheck(ctx: Context): List<String> {
+        ensureLoaded(ctx)
+        if (wallets.isEmpty()) return emptyList()
+        val changed = ArrayList<String>()
+        val now = (System.currentTimeMillis() / 1000).toInt()
+        for (w in wallets.toList()) {
+            val d = w.parsed ?: continue
+            val before = WalletView(d, w.data).balance
+            var conn: ElectrumConnection? = null
+            for (server in serversToTry()) {
+                try {
+                    conn = ElectrumConnection(server, ctx); conn.open()
+                    WalletSync.sync(d, w.data, conn, now) {}
+                    conn.close(); conn = null
+                    break
+                } catch (_: Exception) { runCatching { conn?.close() }; conn = null }
+            }
+            viewCache.remove(w.id)
+            if (WalletView(d, w.data).balance != before) changed.add(w.name)
+        }
+        persistNow()
+        return changed
+    }
+
     /** Sample wallets for the screenshots (public BIP-39 test vectors: never fund these). Mirrors iOS BitcoinDemo. */
     fun loadDemo(mode: String) {
         if (loadedDemo == mode) return

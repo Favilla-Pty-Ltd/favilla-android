@@ -251,6 +251,8 @@ private fun BtcSettings() {
         }
     }
     // Updates
+    var bg by remember { mutableStateOf(BitcoinBackground.isOn(ctx)) }
+    val notifPerm = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
     Card {
         Text("Updates", style = Brand.small, color = c.grey)
         Spacer(Modifier.height(6.dp))
@@ -259,6 +261,21 @@ private fun BtcSettings() {
             Text(if (s.live) "Live while Favilla is open" else if (s.wallets.isEmpty()) "Starts with your first wallet" else "Connecting", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
         }
         Text("While BITCOIN is on the screen the server tells this phone the moment a payment arrives or confirms, as Sparrow does. Nothing to press.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp))
+        Spacer(Modifier.height(12.dp)); Hairline(); Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Check in the background too", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+                Text("When Favilla is closed, Android checks now and then and notifies you if a wallet changed (it names the wallet, never an amount). It asks your own server, no outside one; Android decides how often, so it can be hours apart.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 2.dp))
+            }
+            androidx.compose.material3.Switch(
+                checked = bg,
+                onCheckedChange = { on ->
+                    if (on && android.os.Build.VERSION.SDK_INT >= 33) notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    BitcoinBackground.turn(ctx, on); bg = on
+                },
+                colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = c.brassFill, checkedThumbColor = c.onBrass),
+            )
+        }
     }
     LaunchedEffect(Unit) { s.refreshPrice() }
     if (showServer) ServerDialog(onClose = { showServer = false })
