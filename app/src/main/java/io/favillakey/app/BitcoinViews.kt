@@ -13,6 +13,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,6 +48,7 @@ import io.favillakey.protocol.AddressSet
 import io.favillakey.protocol.Amount
 import io.favillakey.protocol.Descriptor
 import io.favillakey.protocol.Exchange
+import io.favillakey.protocol.Spend
 import io.favillakey.protocol.URCBOR
 import io.favillakey.protocol.VaultLock
 import io.favillakey.protocol.WalletView
@@ -214,6 +217,8 @@ private fun BtcWalletPage(w: BitcoinWallet) {
     val d = w.parsed
     val v = BitcoinStore.view(w)
     var tab by remember(w.id) { mutableStateOf(0) }
+    var move by remember(w.id) { mutableStateOf<MoveReq?>(null) }
+    var bump by remember(w.id) { mutableStateOf<Spend.Stuck?>(null) }
     var showInfo by remember(w.id) { mutableStateOf(false) }
     var showLow by remember(w.id) { mutableStateOf(false) }
     var showExposed by remember(w.id) { mutableStateOf(false) }
@@ -245,15 +250,18 @@ private fun BtcWalletPage(w: BitcoinWallet) {
             ChipsRow(d, v, showLow, { showLow = !showLow }, showExposed, { showExposed = !showExposed })
             if (showInfo) InfoPanel(w, d, ctx, clip)
             if (showLow && d?.addresses != null && v != null) LowPanel(d, v)
-            if (showExposed && (v?.exposedCoins?.isNotEmpty() == true)) ExposedPanel(v)
+            if (showExposed && (v?.exposedCoins?.isNotEmpty() == true)) ExposedPanel(v) { ids ->
+                move = MoveReq(ids, v!!.nextReceive); tab = 2; showExposed = false
+            }
             val tabs = listOf("History", "Receive", "Send", "Coins")
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                tabs.forEachIndexed { i, title -> Tab(title, active = tab == i, Modifier.weight(1f)) { tab = i } }
+                tabs.forEachIndexed { i, title -> Tab(title, active = tab == i, Modifier.weight(1f)) { if (i != tab) { move = null; bump = null }; tab = i } }
             }
             when (tab) {
-                0 -> HistoryTab(v, ctx)
+                0 -> HistoryTab(w, d, v, ctx) { st -> bump = st; move = null; tab = 2 }
                 1 -> ReceiveTab(d, v)
-                2 -> Card { Text("Building a payment and signing it on the KEY by QR is coming in the next build.", style = Brand.body, color = c.grey) }
+                2 -> if (d != null && v != null) BtcSend(w, d, v, move, bump) { move = null; bump = null; tab = 0 }
+                     else Card { Text("Read the wallet from a server first, then you can build a payment.", style = Brand.body, color = c.grey) }
                 else -> CoinsTab(v)
             }
             Spacer(Modifier.height(16.dp))
@@ -366,21 +374,24 @@ private fun LowPanel(d: Descriptor, v: WalletView) {
 }
 
 @Composable
-private fun ExposedPanel(v: WalletView) {
+private fun ExposedPanel(v: WalletView, onMove: (Set<String>) -> Unit) {
     val c = Brand.c
     Card {
         SectionLabel("Exposed coins")
         Spacer(Modifier.height(6.dp))
         Text("These sit on addresses this wallet has already spent from, so the public key behind them is on the chain for anyone to read.", style = Brand.body, color = c.grey)
         Spacer(Modifier.height(8.dp))
-        for (coin in v.exposedCoins.sortedByDescending { it.value }) {
+        val exposed = v.exposedCoins.sortedByDescending { it.value }
+        for (coin in exposed) {
             Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                 Text("${Amount.btc(coin.value)} BTC", style = Brand.small, color = c.ink, modifier = Modifier.weight(1f))
                 Text((if (coin.change) "change " else "receive ") + coin.index, style = Brand.small, color = c.grey)
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Text("Moving them to a fresh address comes with Send, next build.", style = Brand.small, color = c.brass)
+        Spacer(Modifier.height(12.dp))
+        // The KEY signs 8 inputs at most, so move at most the 8 largest in one go.
+        val take = exposed.take(8).map { it.id }.toSet()
+        BrandButton(if (exposed.size > 8) "MOVE THE 8 LARGEST TO A FRESH ADDRESS" else "MOVE TO A FRESH ADDRESS") { onMove(take) }
     }
 }
 
@@ -391,17 +402,30 @@ private fun openTx(ctx: android.content.Context, txid: String) {
 }
 
 @Composable
-private fun HistoryTab(v: WalletView?, ctx: android.content.Context) {
+private fun HistoryTab(w: BitcoinWallet, d: Descriptor?, v: WalletView?, ctx: android.content.Context, onBump: (Spend.Stuck) -> Unit) {
     val c = Brand.c
+    val clip = LocalClipboardManager.current
     if (v == null || v.rows.isEmpty()) {
         Card { Text("No transactions yet. Receive shows an address to pay into.", style = Brand.body, color = c.grey) }
         return
     }
     SectionLabel("History")
     Card(padding = 0.dp) {
-        v.rows.forEachIndexed { i, row -> if (i > 0) Hairline(); TxRow(row) { openTx(ctx, row.txid) } }
+        v.rows.forEachIndexed { i, row ->
+            if (i > 0) Hairline()
+            var open by remember(w.id, row.txid) { mutableStateOf(false) }
+            val stuck = if (d != null) runCatching { Spend.stuck(d, w.data, row.txid) }.getOrNull() else null
+            Box {
+                TxRow(row) { open = true }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    DropdownMenuItem(text = { Text("Open on mempool.space") }, onClick = { open = false; openTx(ctx, row.txid) })
+                    DropdownMenuItem(text = { Text("Copy transaction id") }, onClick = { open = false; clip.setText(AnnotatedString(row.txid)) })
+                    if (stuck != null) DropdownMenuItem(text = { Text("Bump fee") }, onClick = { open = false; onBump(stuck) })
+                }
+            }
+        }
     }
-    Text("Tap a transaction to open it on mempool.space, a public site that then sees the lookup.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 8.dp))
+    Text("Tap a transaction for a menu. mempool.space is a public site that then sees the lookup.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 8.dp))
 }
 
 @Composable

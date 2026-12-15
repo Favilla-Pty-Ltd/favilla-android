@@ -189,14 +189,37 @@ object BitcoinStore {
     var syncBusy by mutableStateOf(false)
     var syncNote by mutableStateOf<String?>(null)
     var syncError by mutableStateOf<String?>(null)
+    /** Fee rates in sat/vB for next block / within the hour / today / no hurry, from the last read. */
+    var rates by mutableStateOf(listOf(2.0, 2.0, 2.0, 1.0))
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var syncJob: Job? = null
+
+    /** Send a finished transaction through the first public server that answers; returns its id, or throws. */
+    suspend fun broadcast(tx: io.favillakey.protocol.BitcoinTx): String {
+        var lastErr = "no server answered"
+        for (server in ElectrumServer.publicServers) {
+            var conn: ElectrumConnection? = null
+            try {
+                conn = ElectrumConnection(server, appContext ?: throw ElectrumFailure("no context"))
+                conn.open()
+                val id = WalletSync.broadcast(tx, conn)
+                conn.close(); return id
+            } catch (e: Exception) {
+                lastErr = (e as? ElectrumFailure)?.text ?: e.message ?: "failed"; runCatching { conn?.close() }
+            }
+        }
+        throw ElectrumFailure(lastErr)
+    }
+
+    /** The app context, kept from the first sync so broadcast can open a connection without a composable. */
+    private var appContext: Context? = null
 
     /** Read the open wallet from the first public server that answers. The server sees the wallet's addresses. */
     fun syncOpen(ctx: Context) {
         val w = open ?: return
         if (loadedDemo != null || syncBusy) return
         val d = w.parsed ?: return
+        appContext = ctx.applicationContext
         syncJob?.cancel()
         syncBusy = true; syncError = null; syncNote = "Starting…"
         syncJob = scope.launch {
@@ -208,6 +231,7 @@ object BitcoinStore {
                     conn = ElectrumConnection(server, ctx)
                     conn.open()
                     WalletSync.sync(d, w.data, conn, now = (System.currentTimeMillis() / 1000).toInt()) { note -> syncNote = note }
+                    runCatching { rates = WalletSync.feeRates(conn) }
                     viewCache.remove(w.id)                 // the data was changed in place; drop the cached view
                     syncNote = "Synced via ${server.host}" + (if (conn.pinned) " · pinned certificate" else "")
                     conn.close(); syncBusy = false
