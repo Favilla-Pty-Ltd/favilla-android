@@ -12,12 +12,22 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -29,8 +39,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.favillakey.protocol.AddressSet
 import io.favillakey.protocol.Amount
 import io.favillakey.protocol.Descriptor
+import io.favillakey.protocol.Exchange
+import io.favillakey.protocol.VaultLock
 import io.favillakey.protocol.WalletView
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -101,6 +114,8 @@ private fun BackButton(label: String, onClick: () -> Unit) {
 @Composable
 fun BitcoinScreen(m: AppModel) {
     val s = BitcoinStore
+    val ctx = LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(Unit) { s.ensureLoaded(ctx) }
     when {
         s.open != null -> BtcWalletPage(s.open!!)
         s.adding -> BtcAddWallet()
@@ -169,9 +184,17 @@ private fun WalletRow(w: BitcoinWallet, onClick: () -> Unit) {
 @Composable
 private fun CurrencyChip() {
     val c = Brand.c
+    val ctx = LocalContext.current
     val label = BitcoinStore.currency.ifEmpty { "No currency" }
+    // Tapping cycles None -> the listed currencies and back, kept for next time.
     Box(
-        Modifier.clip(RoundedCornerShape(50)).background(c.card).border(1.dp, c.line, RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 10.dp),
+        Modifier.clip(RoundedCornerShape(50)).background(c.card).border(1.dp, c.line, RoundedCornerShape(50))
+            .clickable {
+                val order = listOf("") + BitcoinStore.currencies
+                val next = order[(order.indexOf(BitcoinStore.currency).coerceAtLeast(0) + 1) % order.size]
+                BitcoinStore.setCurrency(next, ctx)
+            }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, style = Brand.font(13, FontWeight.SemiBold), color = c.grey, maxLines = 1) }
 }
@@ -183,6 +206,7 @@ private fun BtcWalletPage(w: BitcoinWallet) {
     val c = Brand.c
     val d = w.parsed
     val v = BitcoinStore.view(w)
+    var tab by remember(w.id) { mutableStateOf(0) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         TopBar(left = { BackButton("Back to wallets") { BitcoinStore.open = null } })
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -198,23 +222,15 @@ private fun BtcWalletPage(w: BitcoinWallet) {
                 if ((v?.unconfirmed ?: 0L) != 0L)
                     Text("${Amount.btc(v!!.unconfirmed)} BTC unconfirmed", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 4.dp))
             }
-            // The tabs. History is shown; Receive/Send/Coins come next.
+            val tabs = listOf("History", "Receive", "Send", "Coins")
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                Tab("History", active = true, Modifier.weight(1f)) {}
-                Tab("Receive", active = false, Modifier.weight(1f)) {}
-                Tab("Send", active = false, Modifier.weight(1f)) {}
-                Tab("Coins", active = false, Modifier.weight(1f)) {}
+                tabs.forEachIndexed { i, title -> Tab(title, active = tab == i, Modifier.weight(1f)) { tab = i } }
             }
-            if (v == null || v.rows.isEmpty()) {
-                Card { Text("No transactions yet.", style = Brand.body, color = c.grey) }
-            } else {
-                SectionLabel("History")
-                Card(padding = 0.dp) {
-                    v.rows.forEachIndexed { i, row ->
-                        if (i > 0) Hairline()
-                        TxRow(row)
-                    }
-                }
+            when (tab) {
+                0 -> HistoryTab(v)
+                1 -> ReceiveTab(d, v)
+                2 -> Card { Text("Building a payment and signing it on the KEY by QR is coming in the next build.", style = Brand.body, color = c.grey) }
+                else -> CoinsTab(v)
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -222,14 +238,85 @@ private fun BtcWalletPage(w: BitcoinWallet) {
 }
 
 @Composable
+private fun HistoryTab(v: WalletView?) {
+    val c = Brand.c
+    if (v == null || v.rows.isEmpty()) {
+        Card { Text("No transactions yet. Add money to a receive address and it shows here once the wallet syncs.", style = Brand.body, color = c.grey) }
+        return
+    }
+    SectionLabel("History")
+    Card(padding = 0.dp) {
+        v.rows.forEachIndexed { i, row -> if (i > 0) Hairline(); TxRow(row) }
+    }
+}
+
+@Composable
+private fun ReceiveTab(d: Descriptor?, v: WalletView?) {
+    val c = Brand.c
+    val clip = LocalClipboardManager.current
+    val index = if (d?.isVault == true) 0L else (v?.nextReceive ?: 0L)
+    val address = d?.address(false, index)
+    if (address == null) {
+        Card { Text("No receive address available. For an address-only wallet, fetch a batch of addresses from the KEY first.", style = Brand.body, color = c.grey) }
+        return
+    }
+    SectionLabel("Receive")
+    QrImage(address, Modifier.padding(horizontal = 24.dp))
+    Card {
+        Text(if (d?.isVault == true) "The vault's one deposit address" else "Address ${index}", style = Brand.small, color = c.grey)
+        Spacer(Modifier.height(6.dp))
+        Text(address, style = Brand.font(14).copy(fontFamily = FontFamily.Monospace), color = c.ink)
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SmallButton("Copy address") { clip.setText(AnnotatedString(address)) }
+        }
+        if (d?.isVault == true) {
+            Spacer(Modifier.height(10.dp))
+            Text("Pay this address once. A quantum vault is opened a single time.", style = Brand.small, color = c.brass)
+        }
+    }
+}
+
+@Composable
+private fun CoinsTab(v: WalletView?) {
+    val c = Brand.c
+    if (v == null || v.coins.isEmpty()) { Card { Text("No coins yet.", style = Brand.body, color = c.grey) }; return }
+    val exposed = v.coins.count { it.exposed }
+    SectionLabel("Coins (${v.coins.size})")
+    if (exposed > 0) Text("$exposed on an address the chain has already seen a key for.", style = Brand.small, color = c.brass)
+    Card(padding = 0.dp) {
+        v.coins.forEachIndexed { i, coin ->
+            if (i > 0) Hairline()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("${Amount.btc(coin.value)} BTC", style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
+                    Text((if (coin.change) "change " else "receive ") + coin.index + (if (coin.height == 0) "  ·  unconfirmed" else ""), style = Brand.small, color = c.grey)
+                }
+                if (coin.exposed) Pill("EXPOSED", Tone.Warn)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmallButton(label: String, onClick: () -> Unit) {
+    val c = Brand.c
+    Box(
+        Modifier.clip(RoundedCornerShape(10.dp)).background(c.card).border(1.dp, c.line, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, style = Brand.font(13, FontWeight.SemiBold), color = c.brass) }
+}
+
+@Composable
 private fun Tab(title: String, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Brand.c
     Box(
-        modifier.clip(RoundedCornerShape(12.dp)).background(if (active) c.brassFill else c.card)
+        modifier.clip(RoundedCornerShape(12.dp)).background(if (active) Brand.brassFill else c.card)
             .then(if (active) Modifier else Modifier.border(1.dp, c.line, RoundedCornerShape(12.dp)))
             .clickable(onClick = onClick).padding(vertical = 11.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(title, style = Brand.font(13, FontWeight.SemiBold), color = if (active) c.onBrass else c.grey, maxLines = 1) }
+    ) { Text(title, style = Brand.font(13, FontWeight.SemiBold), color = if (active) Brand.onBrass else c.grey, maxLines = 1) }
 }
 
 private val dateFmt = SimpleDateFormat("d MMM yyyy", Locale.UK)
@@ -254,22 +341,91 @@ private fun TxRow(row: WalletView.Row) {
     }
 }
 
-// ---- Add a wallet (first slice: the entry points, scanning comes with the QR views)
+// ---- Add a wallet: scan the KEY's export, or paste a descriptor
+
+/** Which kind of wallet the scan should produce, so a scanned code is read the right way. */
+private enum class AddKind { Xpub, Private, Vault }
+
+private fun offered(s: Scanned): List<Exchange.OfferedKey> = when (s) {
+    is Scanned.Text -> Exchange.keys(s.text)
+    is Scanned.Ur -> Exchange.keys(s.type, s.cbor)
+}
 
 @Composable
 private fun BtcAddWallet() {
     val c = Brand.c
+    val ctx = LocalContext.current
+    var scanning by remember { mutableStateOf<AddKind?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var paste by remember { mutableStateOf("") }
+
+    fun opened(w: BitcoinWallet) { BitcoinStore.adding = false; BitcoinStore.open = w }
+
+    fun handle(kind: AddKind, s: Scanned) {
+        scanning = null
+        when (kind) {
+            AddKind.Xpub -> {
+                val k = offered(s).firstOrNull { !it.multisig }
+                if (k == null) { problem = "That code has no account key in it. On the KEY: BITCOIN, Wallets, Export xpub."; return }
+                opened(BitcoinStore.add("Favilla KEY", Descriptor.wpkh(k.key), ctx))
+            }
+            AddKind.Private -> {
+                val cbor = (s as? Scanned.Ur)?.cbor
+                val set = cbor?.let { runCatching { AddressSet.fvab(it) }.getOrNull() }
+                if (set == null) { problem = "That isn't an address batch from the KEY. On the KEY: BITCOIN, Wallets, Export addresses."; return }
+                opened(BitcoinStore.addBatch(set, ctx))
+            }
+            AddKind.Vault -> {
+                val cbor = (s as? Scanned.Ur)?.cbor
+                val lock = cbor?.let { runCatching { VaultLock.read(it, VaultLock.keyLevels + VaultLock.keyLevelsV2) }.getOrNull() }
+                if (lock == null) { problem = "That isn't a vault's public lock from the KEY."; return }
+                opened(BitcoinStore.addVault(lock, ctx))
+            }
+        }
+    }
+
+    if (scanning != null) {
+        val kind = scanning!!
+        BtcScanner(
+            prompt = when (kind) {
+                AddKind.Xpub -> "Point the camera at the KEY's account key code."
+                AddKind.Private -> "Point the camera at the KEY's addresses code."
+                AddKind.Vault -> "Point the camera at the vault's public lock code."
+            },
+            onCancel = { scanning = null },
+            onResult = { handle(kind, it) },
+        )
+        return
+    }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         TopBar(left = { BackButton("Back") { BitcoinStore.adding = false } })
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Add a wallet", style = Brand.headline, color = c.ink, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
-            Text("On the KEY, open BITCOIN and show the wallet you want to watch. Scanning its code is coming in the next build.", style = Brand.body, color = c.grey)
+            Text("On the KEY, open BITCOIN and show the wallet you want to watch, then scan its code.", style = Brand.body, color = c.grey)
+            problem?.let { Card { Text(it, style = Brand.body, color = c.danger) } }
             SectionLabel("From the KEY", Modifier.padding(top = 6.dp))
             Card(padding = 0.dp) {
-                AddRow("Single sig (private)", "Numbered addresses from the KEY; no xpub leaves it")
-                Hairline(); AddRow("Single sig (xpub)", "The account key; shows every address at once")
-                Hairline(); AddRow("Multisig", "A cosigner key, to build the wallet with others")
-                Hairline(); AddRow("Quantum vault", "A vault's public lock, to watch and spend once")
+                AddRow("Single sig (private)", "Numbered addresses from the KEY; no xpub leaves it") { problem = null; scanning = AddKind.Private }
+                Hairline(); AddRow("Single sig (xpub)", "The account key; shows every address at once") { problem = null; scanning = AddKind.Xpub }
+                Hairline(); AddRow("Quantum vault", "A vault's public lock, to watch and spend once") { problem = null; scanning = AddKind.Vault }
+                Hairline(); AddRowSoon("Multisig", "A cosigner key, to build the wallet with others")
+            }
+            SectionLabel("Or paste a descriptor", Modifier.padding(top = 6.dp))
+            Card {
+                PasteField(paste) { paste = it }
+                Spacer(Modifier.height(12.dp))
+                SmallButton("Add from text") {
+                    problem = null
+                    val t = paste.trim()
+                    val d = Descriptor.parse(t)
+                    val cfg = if (d == null) Exchange.descriptorFromMultisigConfig(t) else null
+                    when {
+                        d != null -> opened(BitcoinStore.add("", d, ctx))
+                        cfg != null -> opened(BitcoinStore.add(cfg.first, cfg.second, ctx))
+                        else -> problem = "That isn't a descriptor or a multisig config this app can read."
+                    }
+                }
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -277,13 +433,44 @@ private fun BtcAddWallet() {
 }
 
 @Composable
-private fun AddRow(title: String, sub: String) {
+private fun AddRow(title: String, sub: String, onClick: () -> Unit) {
     val c = Brand.c
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
             Text(sub, style = Brand.small, color = c.grey)
         }
+        Icon(Glyph.Chevron, c.grey, 18.dp)
+    }
+}
+
+@Composable
+private fun AddRowSoon(title: String, sub: String) {
+    val c = Brand.c
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = Brand.font(16, FontWeight.SemiBold), color = c.grey)
+            Text(sub, style = Brand.small, color = c.grey)
+        }
         Pill("SOON", Tone.Quiet)
+    }
+}
+
+@Composable
+private fun PasteField(value: String, onChange: (String) -> Unit) {
+    val c = Brand.c
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.bg).border(1.dp, c.line, RoundedCornerShape(10.dp)).padding(12.dp)) {
+        BasicTextField(
+            value = value, onValueChange = onChange,
+            textStyle = Brand.font(13).copy(fontFamily = FontFamily.Monospace, color = c.ink),
+            cursorBrush = SolidColor(c.brass),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
+            decorationBox = { inner ->
+                Box {
+                    if (value.isEmpty()) Text("wpkh([..]xpub.../<0;1>/*)#...", style = Brand.font(13).copy(fontFamily = FontFamily.Monospace), color = c.faint)
+                    inner()
+                }
+            },
+        )
     }
 }

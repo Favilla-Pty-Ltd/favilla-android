@@ -58,4 +58,7 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.browser:browser:1.8.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Camera QR scanner for BITCOIN mode (reads the KEY's export and PSBT codes); also encodes QR for Receive.
+    // Offline, no Google Play services; pulls com.google.zxing:core transitively for encoding.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

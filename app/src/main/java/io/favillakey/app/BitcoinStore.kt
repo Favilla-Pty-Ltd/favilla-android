@@ -9,11 +9,13 @@
 // flows are :app work still to come; the engine for all of it is in :protocol.
 package io.favillakey.app
 
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.favillakey.protocol.AddressSet
+import io.favillakey.protocol.VaultLock
 import io.favillakey.protocol.BitcoinTx
 import io.favillakey.protocol.Descriptor
 import io.favillakey.protocol.hex
@@ -70,8 +72,82 @@ object BitcoinStore {
     }
 
     private var loadedDemo: String? = null
+    private var loaded = false
 
     fun reset() { wallets.clear(); open = null; adding = false; currency = ""; price = null; viewCache.clear(); viewOf.clear(); loadedDemo = null }
+
+    // ---- Adding wallets (from a scan or a paste)
+
+    private fun newId(): String = "w" + System.currentTimeMillis().toString(36) + (wallets.size)
+
+    /** Add a wallet for a descriptor, unless one with the same descriptor is already here. Returns it (new or existing). */
+    fun add(name: String, d: Descriptor, ctx: Context?): BitcoinWallet {
+        val text = d.textWithChecksum
+        wallets.firstOrNull { it.descriptor == text }?.let { return it }
+        val label = name.ifBlank { defaultName(d) }
+        val w = BitcoinWallet(newId(), label, text)
+        wallets.add(w)
+        ctx?.let { persist(it) }
+        return w
+    }
+
+    /** Add (or extend) an address-only wallet from a batch of numbered addresses the KEY sent. */
+    fun addBatch(set: AddressSet, ctx: Context?): BitcoinWallet {
+        // Merge into an existing private wallet with the same fingerprint, so re-scanning adds addresses.
+        for (w in wallets) {
+            val d = w.parsed ?: continue
+            val held = d.addresses ?: continue
+            if (held.fingerprint.contentEquals(set.fingerprint)) {
+                held.merge(set)
+                w.descriptor = Descriptor.addressOnly(held).textWithChecksum
+                viewCache.remove(w.id)
+                ctx?.let { persist(it) }
+                return w
+            }
+        }
+        return add("Favilla KEY", Descriptor.addressOnly(set), ctx)
+    }
+
+    /** Add a quantum vault from its public lock. */
+    fun addVault(lock: VaultLock, ctx: Context?): BitcoinWallet =
+        add("Vault ${lock.index}" + (if (lock.tagged) " (V2)" else ""), Descriptor.vault(lock), ctx)
+
+    private fun defaultName(d: Descriptor): String = when {
+        d.isVault -> "Vault ${d.vault?.index ?: 0}"
+        d.isMultisig -> "Multisig ${d.threshold}-of-${d.keys.size}"
+        else -> "Favilla KEY"
+    }
+
+    fun remove(w: BitcoinWallet, ctx: Context?) {
+        wallets.remove(w); if (open?.id == w.id) open = null; viewCache.remove(w.id); ctx?.let { persist(it) }
+    }
+
+    // ---- Persistence (name + descriptor only; the transactions re-sync). Not used while a demo is loaded.
+
+    private const val PREFS = "favilla_btc"
+    private const val SEP = "\u0001"
+
+    fun ensureLoaded(ctx: Context) {
+        if (loaded || loadedDemo != null) return
+        loaded = true
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        currency = p.getString("currency", "") ?: ""
+        val saved = p.getString("wallets", "") ?: ""
+        for (line in saved.split("\n")) {
+            if (line.isBlank()) continue
+            val f = line.split(SEP)
+            if (f.size >= 3 && Descriptor.parse(f[2]) != null) wallets.add(BitcoinWallet(f[0], f[1], f[2]))
+        }
+    }
+
+    fun persist(ctx: Context) {
+        if (loadedDemo != null) return
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val lines = wallets.joinToString("\n") { "${it.id}$SEP${it.name.replace(SEP, " ").replace("\n", " ")}$SEP${it.descriptor}" }
+        p.edit().putString("wallets", lines).putString("currency", currency).apply()
+    }
+
+    fun setCurrency(value: String, ctx: Context) { currency = value; price = null; persist(ctx) }
 
     /** Sample wallets for the screenshots (public BIP-39 test vectors: never fund these). Mirrors iOS BitcoinDemo. */
     fun loadDemo(mode: String) {

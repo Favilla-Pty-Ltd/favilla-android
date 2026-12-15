@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- The Nostr client: relays and media over the phone's own internet; the KEY on the local network over plain HTTP (the Wi-Fi route, local addresses only). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Reading the KEY's QR codes in BITCOIN mode (wallet export, signed PSBT). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Voice sign-in: the microphone, recognised on the device. The voice never leaves the phone; only the spoken name goes to the KEY. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- The bunker (sign for other apps) runs as a foreground service while it is on. -->
