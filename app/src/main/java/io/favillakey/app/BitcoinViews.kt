@@ -47,10 +47,12 @@ import androidx.compose.foundation.shape.CircleShape
 import io.favillakey.protocol.AddressSet
 import io.favillakey.protocol.Amount
 import io.favillakey.protocol.Descriptor
+import io.favillakey.protocol.DescriptorKey
 import io.favillakey.protocol.Exchange
 import io.favillakey.protocol.Spend
 import io.favillakey.protocol.URCBOR
 import io.favillakey.protocol.VaultLock
+import io.favillakey.protocol.WalletSync
 import io.favillakey.protocol.WalletView
 import io.favillakey.protocol.hex
 import java.text.SimpleDateFormat
@@ -138,9 +140,94 @@ private fun BtcHome(m: AppModel) {
                     Text("Add a wallet", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
                 }
             }
+            Spacer(Modifier.height(4.dp))
+            BtcSettings()
             Spacer(Modifier.height(16.dp))
         }
     }
+}
+
+@Composable
+private fun BtcSettings() {
+    val c = Brand.c
+    val ctx = LocalContext.current
+    val s = BitcoinStore
+    var showServer by remember { mutableStateOf(false) }
+    var currencyOpen by remember { mutableStateOf(false) }
+
+    SectionLabel("Settings")
+    // Server
+    Card {
+        Text("Server", style = Brand.small, color = c.grey)
+        Spacer(Modifier.height(4.dp))
+        Text(if (s.usingPublic) "A public server" else (s.server?.text ?: ""), style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (s.usingPublic) "Balances and history come from a public Electrum server (the ones Sparrow lists). It sees which addresses are this wallet's, though never a key. Your own server keeps that to yourself."
+            else "Balances and history come from your own Electrum server.",
+            style = Brand.small, color = c.grey,
+        )
+        Spacer(Modifier.height(8.dp))
+        LinkText(if (s.usingPublic) "Use my own server" else "Change the server") { showServer = true }
+    }
+    // Currency
+    Card {
+        Text("Currency", style = Brand.small, color = c.grey)
+        Spacer(Modifier.height(6.dp))
+        Box {
+            Row(Modifier.clickable { currencyOpen = true }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(if (s.currency.isEmpty()) "None: bitcoin and sats only" else s.currency, style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+                Icon(Glyph.Down, c.brass, 16.dp)
+            }
+            DropdownMenu(expanded = currencyOpen, onDismissRequest = { currencyOpen = false }) {
+                DropdownMenuItem(text = { Text("None") }, onClick = { currencyOpen = false; s.setCurrency("", ctx) })
+                for (cur in BitcoinStore.currencies) DropdownMenuItem(text = { Text(cur) }, onClick = { currencyOpen = false; s.setCurrency(cur, ctx) })
+            }
+        }
+        if (s.currency.isNotEmpty()) {
+            val one = s.fiat(100_000_000L)
+            if (one != null) Text("1 BTC is $one, from mempool.space.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 6.dp))
+            s.priceProblem?.let { Text(it, style = Brand.small, color = c.danger, modifier = Modifier.padding(top = 4.dp)) }
+            Text("The price comes from mempool.space's public price list. The request names no wallet and no address.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp))
+        } else {
+            Text("Choose one to see amounts in it and to type a payment in it.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
+    LaunchedEffect(Unit) { s.refreshPrice() }
+    if (showServer) ServerDialog(onClose = { showServer = false })
+}
+
+@Composable
+private fun ServerDialog(onClose: () -> Unit) {
+    val c = Brand.c
+    val ctx = LocalContext.current
+    val s = BitcoinStore
+    var text by remember { mutableStateOf(if (s.usingPublic) "" else (s.server?.text ?: "")) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
+        Column(
+            Modifier.clip(RoundedCornerShape(18.dp)).background(c.bg).padding(20.dp).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text("Electrum server", style = Brand.headline, color = c.ink)
+            Text("The wallet reads its transactions from an Electrum server, as Sparrow does. Enter your own (Fulcrum, electrs or ElectrumX on your node) as host:port. Port 50002 with TLS is assumed.", style = Brand.small, color = c.grey)
+            Field("Your server", text, { text = it }, hint = "node.example.com:50002")
+            problem?.let { Text(it, style = Brand.small, color = c.danger) }
+            BrandButton("USE THIS SERVER", enabled = text.isNotBlank()) {
+                val sv = ElectrumServer.parse(text)
+                if (sv == null) problem = "That isn't a server address. Write it as host:port."
+                else { s.setServer(sv, ctx); onClose() }
+            }
+            if (!s.usingPublic) BrandButton("GO BACK TO A PUBLIC SERVER", filled = false) { s.setServer(null, ctx); onClose() }
+            Text("A server that signs its own certificate is remembered the first time and refused if it ever shows a different one. Whatever the server says, every transaction is checked against its id, and nothing is signed without the KEY showing it to you.", style = Brand.small, color = c.grey)
+            BrandButton("CLOSE", filled = false) { onClose() }
+        }
+    }
+}
+
+@Composable
+private fun LinkText(label: String, onClick: () -> Unit) {
+    Text(label, style = Brand.font(15, FontWeight.SemiBold), color = Brand.c.brass, modifier = Modifier.clickable(onClick = onClick))
 }
 
 @Composable
@@ -327,6 +414,19 @@ private fun InfoPanel(w: BitcoinWallet, d: Descriptor?, ctx: android.content.Con
         Spacer(Modifier.height(8.dp))
         Text("Watch-only. The KEY holds the keys and signs by QR, with its radios off.", style = Brand.small, color = c.grey)
     }
+    if (d?.isMultisig == true) {
+        var registered by remember(w.id) { mutableStateOf(w.registered) }
+        Card {
+            SectionLabel("Register on each KEY")
+            Spacer(Modifier.height(6.dp))
+            Text("On the KEY: BITCOIN, Wallets, Import multisig, then scan this. Do it once on every KEY that signs for this wallet, and check the KEY shows ${d.threshold} of ${d.keys.size}.", style = Brand.small, color = c.grey)
+            Spacer(Modifier.height(10.dp))
+            AnimatedQr { n -> Exchange.multisigConfigEncoder(w.name, d, n) ?: io.favillakey.protocol.UREncoder("bytes", byteArrayOf(0x40)) }
+            Spacer(Modifier.height(8.dp))
+            if (registered) Text("Marked as registered on your KEYs.", style = Brand.small, color = c.good)
+            else LinkText("My KEYs have registered it") { BitcoinStore.setRegistered(w, ctx); registered = true }
+        }
+    }
 }
 
 @Composable
@@ -411,26 +511,111 @@ private fun HistoryTab(w: BitcoinWallet, d: Descriptor?, v: WalletView?, ctx: an
 private fun ReceiveTab(d: Descriptor?, v: WalletView?) {
     val c = Brand.c
     val clip = LocalClipboardManager.current
-    val index = if (d?.isVault == true) 0L else (v?.nextReceive ?: 0L)
+    var showingAll by remember { mutableStateOf(false) }
+    var shownIndex by remember { mutableStateOf<Long?>(null) }
+    val index = if (d?.isVault == true) 0L else (shownIndex ?: v?.nextReceive ?: 0L)
     val address = d?.address(false, index)
-    if (address == null) {
+    if (address == null && !showingAll) {
         Card { Text("No receive address available. For an address-only wallet, fetch a batch of addresses from the KEY first.", style = Brand.body, color = c.grey) }
         return
     }
+    if (showingAll && d != null && v != null) {
+        AddressBrowser(d, v, onPickReceive = { i -> shownIndex = i; showingAll = false }, onClose = { showingAll = false })
+        return
+    }
     SectionLabel("Receive")
-    QrImage(address, Modifier.padding(horizontal = 24.dp))
+    if (address != null) QrImage(address, Modifier.padding(horizontal = 24.dp))
     Card {
-        Text(if (d?.isVault == true) "The vault's one deposit address" else "Address ${index}", style = Brand.small, color = c.grey)
+        Text(if (d?.isVault == true) "The vault's one deposit address" else "Address ${index + 1}", style = Brand.small, color = c.grey)
         Spacer(Modifier.height(6.dp))
-        Text(address, style = Brand.font(14).copy(fontFamily = FontFamily.Monospace), color = c.ink)
+        Text(address ?: "", style = Brand.font(14).copy(fontFamily = FontFamily.Monospace), color = c.ink)
+        if (v != null && d?.isVault != true && v.isSpentFrom(false, index))
+            Text("This address has been used and spent from. Use a fresh one.", style = Brand.small, color = c.danger, modifier = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SmallButton("Copy address") { clip.setText(AnnotatedString(address)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            address?.let { addr -> SmallButton("Copy address") { clip.setText(AnnotatedString(addr)) } }
+            if (d?.isVault != true) LinkText("All addresses") { showingAll = true }
         }
         if (d?.isVault == true) {
             Spacer(Modifier.height(10.dp))
             Text("Pay this address once. A quantum vault is opened a single time.", style = Brand.small, color = c.brass)
         }
+    }
+}
+
+private fun batchLabel(k: Long): String = "${k * AddressSet.RECEIVE_PER_BATCH} to ${k * AddressSet.RECEIVE_PER_BATCH + AddressSet.RECEIVE_PER_BATCH - 1}"
+
+@Composable
+private fun AddressBrowser(d: Descriptor, v: WalletView, onPickReceive: (Long) -> Unit, onClose: () -> Unit) {
+    val c = Brand.c
+    val clip = LocalClipboardManager.current
+    var change by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var shown by remember { mutableStateOf(30) }
+    val next = if (change) v.nextChange else v.nextReceive
+    val wanted: Long? = query.trim().toLongOrNull()?.let { it - 1 }?.takeIf { it in 0..2_147_483_647L }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        SectionLabel("All addresses"); Spacer(Modifier.weight(1f)); LinkText("Close") { onClose() }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Tab("Receive", R.drawable.btc_receive, active = !change, Modifier.weight(1f)) { change = false; query = "" }
+        Tab("Change", R.drawable.btc_coins, active = change, Modifier.weight(1f)) { change = true; query = "" }
+    }
+    Field("Go to address number", query, { query = it.filter { ch -> ch.isDigit() } }, hint = "101010")
+    if (query.isNotEmpty() && wanted == null) Text("Type a number from 1 to 2147483647.", style = Brand.small, color = c.danger)
+
+    Card(padding = 0.dp) {
+        if (wanted != null) {
+            AddrRow(d, v, change, wanted, next, clip, onPickReceive)
+            if (!d.isAddressOnly && wanted >= next + WalletSync.GAP)
+                Text("Address ${wanted + 1} is more than ${WalletSync.GAP} past the last one used. The wallet only looks ${WalletSync.GAP} ahead, so a payment there will not show until the addresses before it are used.", style = Brand.small, color = c.danger, modifier = Modifier.padding(16.dp))
+        } else {
+            val cap = if (d.isAddressOnly) (if (change) d.addresses?.unused(true, 0L)?.toLong() ?: 0L else d.addresses?.unused(false, 0L)?.toLong() ?: 0L) else Long.MAX_VALUE
+            val listed = minOf(shown.toLong(), maxOf(cap, next + 1))
+            var n = 0L
+            while (n < listed) {
+                if (n > 0L) Hairline()
+                AddrRow(d, v, change, n, next, clip, onPickReceive)
+                n++
+            }
+        }
+    }
+    if (wanted == null) {
+        val cap = if (d.isAddressOnly) (if (change) d.addresses?.unused(true, 0L)?.toLong() ?: 0L else d.addresses?.unused(false, 0L)?.toLong() ?: 0L) else Long.MAX_VALUE
+        if (shown.toLong() < maxOf(cap, next + 1)) LinkText("Show 30 more") { shown += 30 }
+        else if (d.isAddressOnly) Text("That is every ${if (change) "change" else "receive"} address this phone holds. The KEY has the rest: Send addresses, on the KEY.", style = Brand.small, color = c.grey)
+    }
+    Text(if (change) "Change addresses are where the rest of a spent coin comes back to. They are listed to check against the KEY or another wallet."
+         else "Tap a receive address to show its QR. Every one belongs to this wallet and the KEY can spend from any of them.", style = Brand.small, color = c.grey)
+}
+
+@Composable
+private fun AddrRow(d: Descriptor, v: WalletView, change: Boolean, i: Long, next: Long, clip: androidx.compose.ui.platform.ClipboardManager, onPickReceive: (Long) -> Unit) {
+    val c = Brand.c
+    val addr = d.address(change, i) ?: ""
+    val held = v.coins.filter { it.change == change && it.index == i }.sumOf { it.value }
+    val used = i < next
+    val spentFrom = v.isSpentFrom(change, i)
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = addr.isNotEmpty()) { if (!change) onPickReceive(i) else clip.setText(AnnotatedString(addr)) }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("${i + 1}", style = Brand.font(15, FontWeight.Bold).copy(fontFamily = FontFamily.Monospace), color = c.brass, modifier = Modifier.widthIn(min = 34.dp))
+        Column(Modifier.weight(1f)) {
+            Text(if (addr.isEmpty()) "Not on this phone: the KEY has it" else addr, style = Brand.font(13, FontWeight.SemiBold), color = if (addr.isEmpty()) c.grey else c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val status = when {
+                addr.isEmpty() -> "On the KEY, Send addresses: " + batchLabel(i / AddressSet.RECEIVE_PER_BATCH)
+                held > 0 -> "${Amount.btc(held)} BTC here"
+                used -> "Used before, empty now"
+                i == next -> "Next unused"
+                else -> "Unused"
+            }
+            Text(status, style = Brand.small, color = if (held > 0) c.good else if (i == next) c.brass else c.grey)
+            if (spentFrom) Text(if (held > 0) "Spent from before: its public key is exposed" else "Spent from: do not reuse", style = Brand.small, color = c.danger)
+        }
+        if (addr.isNotEmpty()) Icon(if (change) Glyph.Chevron else Glyph.Down, c.grey, 16.dp)
     }
 }
 
@@ -552,8 +737,22 @@ private fun BtcAddWallet() {
     var scanning by remember { mutableStateOf<AddKind?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var paste by remember { mutableStateOf("") }
+    var building by remember { mutableStateOf(false) }           // the multisig builder is on screen
+    var scanCosigner by remember { mutableStateOf(false) }
+    var cosigners by remember { mutableStateOf(listOf<DescriptorKey>()) }
+    var threshold by remember { mutableStateOf(2) }
 
     fun opened(w: BitcoinWallet) { BitcoinStore.adding = false; BitcoinStore.open = w }
+
+    fun gotCosigner(s: Scanned) {
+        scanCosigner = false
+        val k = offered(s).firstOrNull { it.multisig }
+        if (k == null) { problem = "That code has no cosigner key in it. On the KEY: BITCOIN, Wallets, Export cosigner key."; return }
+        if (cosigners.any { it.key.publicKey.contentEquals(k.key.key.publicKey) }) { problem = "That signer is already in the list."; return }
+        problem = null
+        cosigners = cosigners + k.key
+        threshold = minOf(maxOf(threshold, 1), cosigners.size)
+    }
 
     fun handle(kind: AddKind, s: Scanned) {
         scanning = null
@@ -581,6 +780,10 @@ private fun BtcAddWallet() {
         }
     }
 
+    if (scanCosigner) {
+        BtcScanner(prompt = "On the KEY: BITCOIN, Wallets, Export cosigner key. Scan its code.", onCancel = { scanCosigner = false }, onResult = { gotCosigner(it) })
+        return
+    }
     if (scanning != null) {
         val kind = scanning!!
         BtcScanner(
@@ -592,6 +795,46 @@ private fun BtcAddWallet() {
             onCancel = { scanning = null },
             onResult = { handle(kind, it) },
         )
+        return
+    }
+    if (building) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            TopBar(left = { BackButton("Back") { building = false; problem = null } })
+            Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("New multisig wallet", style = Brand.headline, color = c.ink, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+                problem?.let { Card { Text(it, style = Brand.body, color = c.danger) } }
+                Card {
+                    SectionLabel("Signers")
+                    Spacer(Modifier.height(6.dp))
+                    if (cosigners.isEmpty()) Text("None yet. Add each signer's cosigner key, 2 to 7 of them: KEYs, or other signing devices. Each one shows its cosigner key.", style = Brand.small, color = c.grey)
+                    cosigners.forEachIndexed { i, k ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Signer ${i + 1}  ·  ${k.fingerprint.hex()}", style = Brand.font(14, FontWeight.SemiBold), color = c.ink)
+                                Text(k.text, style = Brand.font(11).copy(fontFamily = FontFamily.Monospace), color = c.grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            LinkText("Remove") { cosigners = cosigners.filterIndexed { j, _ -> j != i }; threshold = minOf(threshold, maxOf(1, cosigners.size)) }
+                        }
+                    }
+                    if (cosigners.size < 7) { Spacer(Modifier.height(8.dp)); LinkText("Scan a signer's key") { problem = null; scanCosigner = true } }
+                }
+                if (cosigners.size >= 2) Card {
+                    SectionLabel("Signatures needed to spend")
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        RoundButton(label = "Fewer", onClick = { threshold = maxOf(1, threshold - 1) }) { Text("−", style = Brand.font(20, FontWeight.Bold), color = c.brass) }
+                        Text("${minOf(threshold, cosigners.size)} of ${cosigners.size}", style = Brand.font(18, FontWeight.Bold), color = c.ink)
+                        RoundButton(label = "More", onClick = { threshold = minOf(cosigners.size, threshold + 1) }) { Text("+", style = Brand.font(20, FontWeight.Bold), color = c.brass) }
+                    }
+                }
+                BrandButton("CREATE THE WALLET", enabled = cosigners.size >= 2) {
+                    val d = Descriptor.multisig(minOf(threshold, cosigners.size), cosigners)
+                    opened(BitcoinStore.add("", d, ctx))
+                }
+                Text("After this the wallet is shown as a QR code (Wallet details) for each KEY to register: BITCOIN, Wallets, Import multisig. A KEY signs only for a multisig wallet it has registered.", style = Brand.small, color = c.grey)
+                Spacer(Modifier.height(16.dp))
+            }
+        }
         return
     }
 
@@ -606,7 +849,7 @@ private fun BtcAddWallet() {
                 AddRow("Single sig (private)", "Numbered addresses from the KEY; no xpub leaves it") { problem = null; scanning = AddKind.Private }
                 Hairline(); AddRow("Single sig (xpub)", "The account key; shows every address at once") { problem = null; scanning = AddKind.Xpub }
                 Hairline(); AddRow("Quantum vault", "A vault's public lock, to watch and spend once") { problem = null; scanning = AddKind.Vault }
-                Hairline(); AddRowSoon("Multisig", "A cosigner key, to build the wallet with others")
+                Hairline(); AddRow("Multisig", "Build an m-of-n wallet from each signer's cosigner key") { problem = null; building = true }
             }
             SectionLabel("Or paste a descriptor", Modifier.padding(top = 6.dp))
             Card {

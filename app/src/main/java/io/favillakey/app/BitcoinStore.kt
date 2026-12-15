@@ -56,6 +56,11 @@ object BitcoinStore {
     var currency by mutableStateOf("")
     /** One bitcoin in that currency; set by the price fetch. */
     var price by mutableStateOf<Double?>(null)
+    var priceProblem by mutableStateOf<String?>(null)
+    /** The owner's own Electrum server, or null for the public ones Sparrow lists. */
+    var server by mutableStateOf<ElectrumServer?>(null)
+    val usingPublic: Boolean get() = server == null
+    private fun serversToTry(): List<ElectrumServer> = server?.let { listOf(it) } ?: ElectrumServer.publicServers
 
     val currencies = listOf("AUD", "USD", "EUR", "GBP", "CAD", "CHF", "JPY")
 
@@ -85,7 +90,7 @@ object BitcoinStore {
     private var loadedDemo: String? = null
     private var loaded = false
 
-    fun reset() { wallets.clear(); open = null; adding = false; currency = ""; price = null; viewCache.clear(); viewOf.clear(); loadedDemo = null }
+    fun reset() { wallets.clear(); open = null; adding = false; currency = ""; price = null; priceProblem = null; server = null; viewCache.clear(); viewOf.clear(); loadedDemo = null }
 
     // ---- Adding wallets (from a scan or a paste)
 
@@ -143,6 +148,7 @@ object BitcoinStore {
         loaded = true
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         currency = p.getString("currency", "") ?: ""
+        server = p.getString("server", "")?.takeIf { it.isNotBlank() }?.let { ElectrumServer.parse(it) }
         val saved = p.getString("wallets", "") ?: ""
         for (line in saved.split("\n")) {
             if (line.isBlank()) continue
@@ -155,10 +161,17 @@ object BitcoinStore {
         if (loadedDemo != null) return
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val lines = wallets.joinToString("\n") { "${it.id}$SEP${it.name.replace(SEP, " ").replace("\n", " ")}$SEP${it.descriptor}" }
-        p.edit().putString("wallets", lines).putString("currency", currency).apply()
+        val serverText = server?.let { (if (it.tls) "ssl://" else "tcp://") + it.host + ":" + it.port } ?: ""
+        p.edit().putString("wallets", lines).putString("currency", currency).putString("server", serverText).apply()
     }
 
-    fun setCurrency(value: String, ctx: Context) { currency = value; price = null; persist(ctx); refreshPrice(force = true) }
+    fun setCurrency(value: String, ctx: Context) { currency = value; price = null; priceProblem = null; persist(ctx); refreshPrice(force = true) }
+
+    /** Choose the owner's own server, or null to go back to the public ones. */
+    fun setServer(s: ElectrumServer?, ctx: Context) { server = s; persist(ctx); syncError = null; syncNote = null }
+
+    /** The owner said each KEY has registered this multisig wallet. */
+    fun setRegistered(w: BitcoinWallet, ctx: Context) { w.registered = true; persist(ctx) }
 
     // ---- Price (mempool.space's public list), only when a currency is chosen, at most every ten minutes.
     // The request names no wallet and no address: the site sees only that this phone asked for the price.
@@ -177,10 +190,11 @@ object BitcoinStore {
                     val body = resp.body?.string()
                     if (resp.isSuccessful && body != null) {
                         val v = org.json.JSONObject(body).optDouble(currency, 0.0)
-                        if (v > 0) { price = v; priceAt = now }
-                    }
+                        if (v > 0) { price = v; priceAt = now; priceProblem = null }
+                        else priceProblem = "No price for $currency right now."
+                    } else priceProblem = "Couldn't reach the price list."
                 }
-            } catch (_: Exception) { /* no fiat line if the price can't be read */ }
+            } catch (_: Exception) { priceProblem = "Couldn't reach the price list." }
         }
     }
 
@@ -197,7 +211,7 @@ object BitcoinStore {
     /** Send a finished transaction through the first public server that answers; returns its id, or throws. */
     suspend fun broadcast(tx: io.favillakey.protocol.BitcoinTx): String {
         var lastErr = "no server answered"
-        for (server in ElectrumServer.publicServers) {
+        for (server in serversToTry()) {
             var conn: ElectrumConnection? = null
             try {
                 conn = ElectrumConnection(server, appContext ?: throw ElectrumFailure("no context"))
@@ -224,7 +238,7 @@ object BitcoinStore {
         syncBusy = true; syncError = null; syncNote = "Starting…"
         syncJob = scope.launch {
             var lastErr: String? = null
-            for (server in ElectrumServer.publicServers) {
+            for (server in serversToTry()) {
                 var conn: ElectrumConnection? = null
                 try {
                     syncNote = "Connecting to ${server.host}…"
