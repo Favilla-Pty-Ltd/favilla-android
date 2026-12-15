@@ -205,11 +205,17 @@ private fun CurrencyChip() {
 @Composable
 private fun BtcWalletPage(w: BitcoinWallet) {
     val c = Brand.c
+    val ctx = LocalContext.current
     val d = w.parsed
     val v = BitcoinStore.view(w)
     var tab by remember(w.id) { mutableStateOf(0) }
+    // Read the wallet from a server the first time it is opened (unless it is a demo wallet).
+    androidx.compose.runtime.LaunchedEffect(w.id) { if (w.data.txs.isEmpty()) BitcoinStore.syncOpen(ctx) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        TopBar(left = { BackButton("Back to wallets") { BitcoinStore.open = null } })
+        TopBar(
+            left = { BackButton("Back to wallets") { BitcoinStore.clearSyncStatus(); BitcoinStore.open = null } },
+            right = { RoundButton(label = "Refresh", onClick = { BitcoinStore.syncOpen(ctx) }) { Icon(Glyph.Refresh, c.brass, 18.dp) } },
+        )
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -223,6 +229,7 @@ private fun BtcWalletPage(w: BitcoinWallet) {
                 if ((v?.unconfirmed ?: 0L) != 0L)
                     Text("${Amount.btc(v!!.unconfirmed)} BTC unconfirmed", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 4.dp))
             }
+            SyncStatus()
             val tabs = listOf("History", "Receive", "Send", "Coins")
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 tabs.forEachIndexed { i, title -> Tab(title, active = tab == i, Modifier.weight(1f)) { tab = i } }
@@ -235,6 +242,20 @@ private fun BtcWalletPage(w: BitcoinWallet) {
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+}
+
+@Composable
+private fun SyncStatus() {
+    val c = Brand.c
+    val s = BitcoinStore
+    when {
+        s.syncBusy -> Card {
+            Text(s.syncNote ?: "Syncing…", style = Brand.body, color = c.ink)
+            Text("Reading from a public server. It sees this wallet's addresses, nothing else.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp))
+        }
+        s.syncError != null -> Card { Text(s.syncError!!, style = Brand.body, color = c.danger) }
+        s.syncNote != null -> Text(s.syncNote!!, style = Brand.small, color = c.grey)
     }
 }
 

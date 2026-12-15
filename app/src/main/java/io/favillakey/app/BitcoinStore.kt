@@ -15,7 +15,15 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.favillakey.protocol.AddressSet
+import io.favillakey.protocol.ElectrumFailure
 import io.favillakey.protocol.VaultLock
+import io.favillakey.protocol.WalletSync
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import io.favillakey.protocol.BitcoinTx
 import io.favillakey.protocol.Descriptor
 import io.favillakey.protocol.hex
@@ -148,6 +156,46 @@ object BitcoinStore {
     }
 
     fun setCurrency(value: String, ctx: Context) { currency = value; price = null; persist(ctx) }
+
+    // ---- Sync: read the open wallet from an Electrum server (the owner's own later; public ones for now)
+
+    var syncBusy by mutableStateOf(false)
+    var syncNote by mutableStateOf<String?>(null)
+    var syncError by mutableStateOf<String?>(null)
+    private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private var syncJob: Job? = null
+
+    /** Read the open wallet from the first public server that answers. The server sees the wallet's addresses. */
+    fun syncOpen(ctx: Context) {
+        val w = open ?: return
+        if (loadedDemo != null || syncBusy) return
+        val d = w.parsed ?: return
+        syncJob?.cancel()
+        syncBusy = true; syncError = null; syncNote = "Starting…"
+        syncJob = scope.launch {
+            var lastErr: String? = null
+            for (server in ElectrumServer.publicServers) {
+                var conn: ElectrumConnection? = null
+                try {
+                    syncNote = "Connecting to ${server.host}…"
+                    conn = ElectrumConnection(server, ctx)
+                    conn.open()
+                    WalletSync.sync(d, w.data, conn, now = (System.currentTimeMillis() / 1000).toInt()) { note -> syncNote = note }
+                    viewCache.remove(w.id)                 // the data was changed in place; drop the cached view
+                    syncNote = "Synced via ${server.host}" + (if (conn.pinned) " · pinned certificate" else "")
+                    conn.close(); syncBusy = false
+                    return@launch
+                } catch (e: Exception) {
+                    lastErr = (e as? ElectrumFailure)?.text ?: e.message ?: "failed"
+                    runCatching { conn?.close() }
+                }
+            }
+            syncError = "Couldn't reach a server: ${lastErr ?: "no answer"}"; syncNote = null; syncBusy = false
+        }
+    }
+
+    /** Called when a wallet is closed, so a stale status line does not carry to the next one. */
+    fun clearSyncStatus() { syncJob?.cancel(); syncBusy = false; syncNote = null; syncError = null }
 
     /** Sample wallets for the screenshots (public BIP-39 test vectors: never fund these). Mirrors iOS BitcoinDemo. */
     fun loadDemo(mode: String) {
