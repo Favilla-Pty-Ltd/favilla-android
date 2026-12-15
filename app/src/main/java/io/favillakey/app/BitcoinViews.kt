@@ -434,6 +434,7 @@ private fun BtcWalletPage(w: BitcoinWallet) {
                 0 -> HistoryTab(w, d, v, ctx) { st -> bump = st; move = null; tab = 2 }
                 1 -> ReceiveTab(d, v)
                 2 -> when {
+                    d?.isVault == true && d.vault != null -> VaultOpenFlow(w, d.vault!!, v) { tab = 0 }
                     d?.isVault == true -> VaultOpenPanel(w, v)
                     d != null && v != null -> BtcSend(w, d, v, move, bump) { move = null; bump = null; tab = 0 }
                     else -> Card { Text("Read the wallet from a server first, then you can build a payment.", style = Brand.body, color = c.grey) }

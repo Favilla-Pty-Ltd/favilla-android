@@ -30,6 +30,7 @@ import java.util.concurrent.TimeUnit
 import io.favillakey.protocol.BitcoinTx
 import io.favillakey.protocol.Descriptor
 import io.favillakey.protocol.hex
+import io.favillakey.protocol.unhex
 import io.favillakey.protocol.TxIn
 import io.favillakey.protocol.TxOut
 import io.favillakey.protocol.WalletData
@@ -167,6 +168,8 @@ object BitcoinStore {
             if (f.size >= 3 && Descriptor.parse(f[2]) != null) {
                 val w = BitcoinWallet(f[0], f[1], f[2])
                 p.getString("data_${f[0]}", null)?.let { js -> runCatching { readData(js) }.getOrNull()?.let { w.data = it } }
+                p.getString("vreq_${f[0]}", "")?.takeIf { it.isNotBlank() }?.let { runCatching { w.vaultRequest = it.unhex() } }
+                p.getString("vtx_${f[0]}", "")?.takeIf { it.isNotBlank() }?.let { runCatching { w.vaultTx = it.unhex() } }
                 wallets.add(w)
             }
         }
@@ -178,9 +181,19 @@ object BitcoinStore {
         val lines = wallets.joinToString("\n") { "${it.id}$SEP${it.name.replace(SEP, " ").replace("\n", " ")}$SEP${it.descriptor}" }
         val serverText = server?.let { (if (it.tls) "ssl://" else "tcp://") + it.host + ":" + it.port } ?: ""
         val e = p.edit().putString("wallets", lines).putString("currency", currency).putString("server", serverText)
-        for (w in wallets) e.putString("data_${w.id}", writeData(w.data))
+        for (w in wallets) {
+            e.putString("data_${w.id}", writeData(w.data))
+            e.putString("vreq_${w.id}", w.vaultRequest?.hex() ?: "")
+            e.putString("vtx_${w.id}", w.vaultTx?.hex() ?: "")
+        }
         e.apply()
     }
+
+    /** Keep a vault's found request, and persist it: the KEY's never-twice record is of this exact request, so the
+     *  same one must be shown again and no other searched for while it stands. */
+    fun keepVaultRequest(w: BitcoinWallet, req: ByteArray) { w.vaultRequest = req; viewCache.remove(w.id); persistNow() }
+    fun keepVaultTx(w: BitcoinWallet, tx: ByteArray) { w.vaultTx = tx; viewCache.remove(w.id); persistNow() }
+    fun keepVaultRequestClear(w: BitcoinWallet) { w.vaultRequest = null; w.vaultTx = null; viewCache.remove(w.id); persistNow() }
 
     /** The last-read wallet data as JSON (org.json is built into Android). Raw transactions are hex, so no escaping worries. */
     private fun writeData(d: WalletData): String {
