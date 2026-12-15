@@ -926,12 +926,37 @@ private fun BtcAddWallet() {
     var scanning by remember { mutableStateOf<AddKind?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var paste by remember { mutableStateOf("") }
+    var showPaste by remember { mutableStateOf(false) }
     var building by remember { mutableStateOf(false) }           // the multisig builder is on screen
     var scanCosigner by remember { mutableStateOf(false) }
+    var scanImport by remember { mutableStateOf(false) }          // "Made elsewhere": a descriptor or config QR
     var cosigners by remember { mutableStateOf(listOf<DescriptorKey>()) }
     var threshold by remember { mutableStateOf(2) }
+    var name by remember { mutableStateOf("") }                   // the multisig wallet's name
 
     fun opened(w: BitcoinWallet) { BitcoinStore.adding = false; BitcoinStore.open = w; BitcoinLive.restart(ctx) }
+
+    // "Made elsewhere": a wallet scanned from Sparrow or another app (a descriptor, a multisig config, or a vault lock).
+    fun fromText(t: String): Boolean {
+        val d = Descriptor.parse(t)
+        val cfg = if (d == null) Exchange.descriptorFromMultisigConfig(t) else null
+        return when {
+            d != null -> { opened(BitcoinStore.add("", d, ctx)); true }
+            cfg != null -> { opened(BitcoinStore.add(cfg.first, cfg.second, ctx)); true }
+            else -> false
+        }
+    }
+    fun gotImport(s: Scanned) {
+        scanImport = false
+        val raw = urBytes(s)
+        val lock = if (raw != null && raw.size >= 4 && String(raw.copyOfRange(0, 4), Charsets.US_ASCII) == "FVPL")
+            runCatching { VaultLock.read(raw, VaultLock.keyLevels + VaultLock.keyLevelsV2) }.getOrNull() else null
+        when {
+            lock != null -> opened(BitcoinStore.addVault(lock, ctx))
+            s is Scanned.Text && fromText(s.text.trim()) -> {}
+            else -> problem = "That code isn't a wallet this app reads. It takes a descriptor, a multisig config, or a vault's lock."
+        }
+    }
 
     fun gotCosigner(s: Scanned) {
         scanCosigner = false
@@ -973,6 +998,10 @@ private fun BtcAddWallet() {
         BtcScanner(prompt = "On the KEY: BITCOIN, Wallets, Export cosigner key. Scan its code.", onCancel = { scanCosigner = false }, onResult = { gotCosigner(it) })
         return
     }
+    if (scanImport) {
+        BtcScanner(prompt = "Scan a wallet's descriptor, or the multisig file another wallet app shows as a QR code.", onCancel = { scanImport = false }, onResult = { gotImport(it) })
+        return
+    }
     if (scanning != null) {
         val kind = scanning!!
         BtcScanner(
@@ -992,6 +1021,7 @@ private fun BtcAddWallet() {
             Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text("New multisig wallet", style = Brand.headline, color = c.ink, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
                 problem?.let { Card { Text(it, style = Brand.body, color = c.danger) } }
+                Field("Name", name, { name = it }, hint = "Family vault")
                 Card {
                     SectionLabel("Signers")
                     Spacer(Modifier.height(6.dp))
@@ -1018,7 +1048,7 @@ private fun BtcAddWallet() {
                 }
                 BrandButton("CREATE THE WALLET", enabled = cosigners.size >= 2) {
                     val d = Descriptor.multisig(minOf(threshold, cosigners.size), cosigners)
-                    opened(BitcoinStore.add("", d, ctx))
+                    opened(BitcoinStore.add(name.trim(), d, ctx))
                 }
                 Text("After this the wallet is shown as a QR code (Wallet details) for each KEY to register: BITCOIN, Wallets, Import multisig. A KEY signs only for a multisig wallet it has registered.", style = Brand.small, color = c.grey)
                 Spacer(Modifier.height(16.dp))
@@ -1031,29 +1061,19 @@ private fun BtcAddWallet() {
         TopBar(left = { BackButton("Back") { BitcoinStore.adding = false } })
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Add a wallet", style = Brand.headline, color = c.ink, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
-            Text("On the KEY, open BITCOIN and show the wallet you want to watch, then scan its code.", style = Brand.body, color = c.grey)
             problem?.let { Card { Text(it, style = Brand.body, color = c.danger) } }
-            SectionLabel("From the KEY", Modifier.padding(top = 6.dp))
-            Card(padding = 0.dp) {
-                AddRow("Single sig (private)", "Numbered addresses from the KEY; no xpub leaves it") { problem = null; scanning = AddKind.Private }
-                Hairline(); AddRow("Single sig (xpub)", "The account key; shows every address at once") { problem = null; scanning = AddKind.Xpub }
-                Hairline(); AddRow("Quantum vault", "A vault's public lock, to watch and spend once") { problem = null; scanning = AddKind.Vault }
-                Hairline(); AddRow("Multisig", "Build an m-of-n wallet from each signer's cosigner key") { problem = null; building = true }
-            }
-            SectionLabel("Or paste a descriptor", Modifier.padding(top = 6.dp))
-            Card {
+            AddRow(R.drawable.btc_key_shield, "Single sig (private)", "Your KEY sends addresses, never a key. Quantum hygiene: no public key leaves the KEY until a coin is spent.", tag = "RECOMMENDED") { problem = null; scanning = AddKind.Private }
+            AddRow(R.drawable.btc_key, "Single sig (xpub)", "Your KEY sends its full account key. Shows every address. What Sparrow uses.") { problem = null; scanning = AddKind.Xpub }
+            AddRow(R.drawable.btc_key_ring, "Multisig", "Several signers, any m of n to spend.") { problem = null; building = true }
+            AddRow(R.drawable.btc_vault, "Quantum vault", "An address locked by hashes, not by a key. One deposit, opened once. Not reviewed yet: small amounts only.", tag = "TEST") { problem = null; scanning = AddKind.Vault }
+            AddRow(R.drawable.btc_import, "Made elsewhere", "Scan a wallet from Sparrow or another app.") { problem = null; scanImport = true }
+            AddRow(R.drawable.btc_paste, "Paste a descriptor", "wpkh(...) or wsh(sortedmulti(...)), or a vault's UR:BYTES lines.") { showPaste = !showPaste }
+            if (showPaste) Card {
                 PasteField(paste) { paste = it }
                 Spacer(Modifier.height(12.dp))
                 SmallButton("Add from text") {
                     problem = null
-                    val t = paste.trim()
-                    val d = Descriptor.parse(t)
-                    val cfg = if (d == null) Exchange.descriptorFromMultisigConfig(t) else null
-                    when {
-                        d != null -> opened(BitcoinStore.add("", d, ctx))
-                        cfg != null -> opened(BitcoinStore.add(cfg.first, cfg.second, ctx))
-                        else -> problem = "That isn't a descriptor or a multisig config this app can read."
-                    }
+                    if (!fromText(paste.trim())) problem = "That isn't a descriptor or a multisig config this app can read."
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -1062,14 +1082,20 @@ private fun BtcAddWallet() {
 }
 
 @Composable
-private fun AddRow(title: String, sub: String, onClick: () -> Unit) {
+private fun AddRow(icon: Int, title: String, sub: String, tag: String? = null, onClick: () -> Unit) {
     val c = Brand.c
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
-            Text(sub, style = Brand.small, color = c.grey)
+    Card(padding = 0.dp) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(c.bg).border(1.dp, c.line, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(icon), contentDescription = null, tint = c.brass, modifier = Modifier.size(24.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, style = Brand.font(17, FontWeight.Bold), color = c.ink)
+                Text(sub, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 2.dp))
+                if (tag != null) Text(tag, style = Brand.font(11, FontWeight.Bold, 1.2), color = c.brass, modifier = Modifier.padding(top = 4.dp))
+            }
+            Icon(Glyph.Chevron, c.grey, 18.dp)
         }
-        Icon(Glyph.Chevron, c.grey, 18.dp)
     }
 }
 
