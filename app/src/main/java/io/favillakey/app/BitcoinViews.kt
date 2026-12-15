@@ -47,6 +47,7 @@ import android.net.Uri
 import androidx.compose.foundation.shape.CircleShape
 import io.favillakey.protocol.AddressSet
 import io.favillakey.protocol.Amount
+import io.favillakey.protocol.BIP32Path
 import io.favillakey.protocol.Descriptor
 import io.favillakey.protocol.DescriptorKey
 import io.favillakey.protocol.Exchange
@@ -524,47 +525,89 @@ private fun Chip(text: String, alert: Boolean, open: Boolean, onClick: () -> Uni
 @Composable
 private fun InfoPanel(w: BitcoinWallet, d: Descriptor?, ctx: android.content.Context, clip: androidx.compose.ui.platform.ClipboardManager) {
     val c = Brand.c
-    Card {
-        SectionLabel("Wallet details")
-        Spacer(Modifier.height(8.dp))
-        InfoRow("Name", w.name)
-        InfoRow("Kind", kindName(d))
-        InfoRow("KEY fingerprint", d?.fingerprint?.hex() ?: "")
-        d?.vault?.let { InfoRow("Vault level", "${it.level}" + (if (it.tagged) " (V2)" else "")) }
-        d?.vault?.let { lock ->
-            Spacer(Modifier.height(10.dp))
-            Text("Public lock", style = Brand.small, color = c.grey)
-            Text("Copy it for the KEY's proof tool, to check this vault's lock against the KEY.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 2.dp))
-            Spacer(Modifier.height(6.dp))
-            SmallButton("Copy public lock") {
-                val ur = io.favillakey.protocol.UREncoder("bytes", io.favillakey.protocol.URCBOR.Bytes(lock.serialized).encoded()).nextPart().uppercase()
-                clip.setText(AnnotatedString(ur))
+    var name by remember(w.id) { mutableStateOf(w.name) }
+    var sure by remember(w.id) { mutableStateOf(false) }
+
+    SectionLabel("Wallet details")
+    // Name (editable, saved as you type)
+    Card { Field("Name", name, { name = it; BitcoinStore.rename(w, it, ctx) }) }
+
+    if (d != null) {
+        // Multisig: the config to register on each KEY.
+        if (d.isMultisig) {
+            var registered by remember(w.id) { mutableStateOf(w.registered) }
+            Card {
+                SectionLabel("Register on each KEY")
+                Spacer(Modifier.height(6.dp))
+                Text("On the KEY: BITCOIN, Wallets, Import multisig, then scan this. Do it once on every KEY that signs for this wallet, and check the KEY shows ${d.threshold} of ${d.keys.size}.", style = Brand.small, color = c.grey)
+                Spacer(Modifier.height(10.dp))
+                AnimatedQr { n -> Exchange.multisigConfigEncoder(w.name, d, n) ?: io.favillakey.protocol.UREncoder("bytes", byteArrayOf(0x40)) }
+                Spacer(Modifier.height(8.dp))
+                if (registered) Text("Marked as registered on your KEYs.", style = Brand.small, color = c.good)
+                else LinkText("My KEYs have registered it") { BitcoinStore.setRegistered(w, ctx); registered = true }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Text("Descriptor", style = Brand.small, color = c.grey)
-        Text(w.descriptor, style = Brand.font(12).copy(fontFamily = FontFamily.Monospace), color = c.ink, modifier = Modifier.padding(top = 4.dp))
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SmallButton("Copy descriptor") { clip.setText(AnnotatedString(w.descriptor)) }
-            SmallButton("Remove wallet") { BitcoinStore.remove(w, ctx); BitcoinLive.restart(ctx) }
+        val lock = d.vault
+        if (lock != null) {
+            // Vault: the deposit address and what the lock is.
+            Card {
+                SectionLabel("Quantum vault ${lock.index} · test")
+                Spacer(Modifier.height(6.dp))
+                Text(d.address(false, 0L) ?: "", style = Brand.font(15, FontWeight.SemiBold).copy(fontFamily = FontFamily.Monospace), color = c.ink)
+                Spacer(Modifier.height(6.dp))
+                Text("Lock ${lock.version} " + (if (lock.tagged) "(the lock with tags)" else "(the lock with pins)") + ", level ${lock.level}. The address is locked by hashes of ${lock.n} secret numbers the KEY makes from its words, not by a key. This phone holds the public lock only and cannot spend. One deposit, opened once. Not reviewed yet.", style = Brand.small, color = c.grey)
+            }
+            Card {
+                SectionLabel("Public lock (for the proof)")
+                Spacer(Modifier.height(6.dp))
+                Text("It holds the top part of each of this vault's secrets: enough to search, not to spend. Share it only after the vault is spent.", style = Brand.small, color = c.grey)
+                Spacer(Modifier.height(8.dp))
+                SmallButton("Copy the public lock") {
+                    val ur = io.favillakey.protocol.UREncoder("bytes", io.favillakey.protocol.URCBOR.Bytes(lock.serialized).encoded()).nextPart().uppercase()
+                    clip.setText(AnnotatedString(ur))
+                }
+            }
+        } else {
+            // Signer(s): fingerprint and path. An address-only wallet has no key object, so show its fingerprint and the single-sig path.
+            Card {
+                SectionLabel(if (d.isMultisig) "Signers" else "Signer")
+                Spacer(Modifier.height(6.dp))
+                if (d.keys.isEmpty() && d.isAddressOnly) Text("${d.fingerprint.hex()} · m/84h/0h/0h", style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
+                else d.keys.forEach { k -> Text("${k.fingerprint.hex()} · m/${BIP32Path.text(k.path)}", style = Brand.font(15, FontWeight.SemiBold), color = c.ink, modifier = Modifier.padding(vertical = 2.dp)) }
+            }
+            val set = d.addresses
+            if (set != null) {
+                // Address-only wallet: show the counts and what it is, not the raw lines.
+                Card {
+                    SectionLabel("Addresses on this phone")
+                    Spacer(Modifier.height(6.dp))
+                    Text("${set.receive.size} receive · ${set.change.size} change", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Single sig (private): an address-only wallet. The KEY sent these addresses and no key: this phone holds no xpub, and learns an address's public key only when a coin is spent from it. It cannot work out any other address. Fetch more from the KEY when they run low.", style = Brand.small, color = c.grey)
+                }
+            } else {
+                // xpub single-sig or multisig: the readable descriptor.
+                Card {
+                    SectionLabel("Descriptor")
+                    Spacer(Modifier.height(6.dp))
+                    Text(w.descriptor, style = Brand.font(12).copy(fontFamily = FontFamily.Monospace), color = c.grey)
+                    Spacer(Modifier.height(10.dp))
+                    SmallButton("Copy") { clip.setText(AnnotatedString(w.descriptor)) }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Public keys only: it shows this wallet's balance to whoever has it, and cannot spend. It opens the same wallet in Sparrow.", style = Brand.small, color = c.grey)
+                    if (!d.isMultisig) Text("This is the wallet's full key (xpub): it shows this phone, and anyone who gets a copy, every address and public key the wallet will ever have. A Single sig (private) wallet holds none of that.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
         }
-        Spacer(Modifier.height(8.dp))
-        Text("Watch-only. The KEY holds the keys and signs by QR, with its radios off.", style = Brand.small, color = c.grey)
     }
-    if (d?.isMultisig == true) {
-        var registered by remember(w.id) { mutableStateOf(w.registered) }
-        Card {
-            SectionLabel("Register on each KEY")
-            Spacer(Modifier.height(6.dp))
-            Text("On the KEY: BITCOIN, Wallets, Import multisig, then scan this. Do it once on every KEY that signs for this wallet, and check the KEY shows ${d.threshold} of ${d.keys.size}.", style = Brand.small, color = c.grey)
-            Spacer(Modifier.height(10.dp))
-            AnimatedQr { n -> Exchange.multisigConfigEncoder(w.name, d, n) ?: io.favillakey.protocol.UREncoder("bytes", byteArrayOf(0x40)) }
-            Spacer(Modifier.height(8.dp))
-            if (registered) Text("Marked as registered on your KEYs.", style = Brand.small, color = c.good)
-            else LinkText("My KEYs have registered it") { BitcoinStore.setRegistered(w, ctx); registered = true }
-        }
-    }
+
+    // Remove (two taps).
+    Text(
+        if (sure) "Tap again to remove it from this phone" else "Remove this wallet",
+        style = Brand.font(15, FontWeight.SemiBold), color = c.danger,
+        modifier = Modifier.clickable { if (sure) { BitcoinStore.remove(w, ctx); BitcoinLive.restart(ctx) } else sure = true },
+    )
+    Text("Removing it here forgets the watch-only copy. The bitcoin stays where it is, under the keys on your KEY.", style = Brand.small, color = c.grey)
 }
 
 @Composable

@@ -236,6 +236,9 @@ object BitcoinStore {
     /** The owner said each KEY has registered this multisig wallet. */
     fun setRegistered(w: BitcoinWallet, ctx: Context) { w.registered = true; persist(ctx) }
 
+    /** Rename a wallet (blank keeps the old name). */
+    fun rename(w: BitcoinWallet, name: String, ctx: Context) { val t = name.trim(); if (t.isNotEmpty()) { w.name = t; persist(ctx) } }
+
     // ---- Price (mempool.space's public list), only when a currency is chosen, at most every ten minutes.
     // The request names no wallet and no address: the site sees only that this phone asked for the price.
 
