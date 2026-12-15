@@ -212,14 +212,10 @@ class MainActivity : ComponentActivity() {
 // ---- Home
 
 @Composable
-fun TopBar(left: @Composable () -> Unit = { Spacer(Modifier.size(48.dp)) }, right: @Composable () -> Unit = { Spacer(Modifier.size(48.dp)) }, mark: Int = 24, word: Int = 16, title: String? = null) {
+fun TopBar(left: @Composable () -> Unit = { Spacer(Modifier.size(48.dp)) }, right: @Composable () -> Unit = { Spacer(Modifier.size(48.dp)) }, mark: Int = 24, word: Int = 16) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         left()
-        Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-            // A page about one thing (a wallet) is titled with its name, as on iPhone; otherwise the wordmark.
-            if (title != null) androidx.compose.material3.Text(title, style = Brand.font(17, androidx.compose.ui.text.font.FontWeight.Bold), color = Brand.c.ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            else Lockup(mark, word)
-        }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Lockup(mark, word) }
         right()
     }
 }

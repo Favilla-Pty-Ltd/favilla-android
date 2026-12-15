@@ -73,17 +73,6 @@ private fun kindOf(d: Descriptor?): Kind = when {
     else -> Kind.Xpub
 }
 
-private fun kindText(d: Descriptor?): String {
-    val lock = d?.vault
-    return when {
-        d == null -> "Unreadable wallet"
-        lock != null -> "Quantum vault ${lock.index} · ${lock.version} · level ${lock.level} · TEST"
-        d.isAddressOnly -> "Single sig (private) · KEY ${d.fingerprint.hex()}"
-        d.isMultisig -> "${d.threshold} of ${d.keys.size} multisig"
-        else -> "Single sig (xpub) · KEY ${d.fingerprint.hex()}"
-    }
-}
-
 private fun kindName(d: Descriptor?): String = when (kindOf(d)) {
     Kind.Vault -> "Quantum vault" + (if (d?.vault?.tagged == true) " V2" else "") + (d?.vault?.let { " · level ${it.level}" } ?: "")
     Kind.Private -> "Single sig (private)"
@@ -429,27 +418,27 @@ private fun BtcWalletPage(w: BitcoinWallet) {
         TopBar(
             left = { BackButton("Back to wallets") { BitcoinStore.clearSyncStatus(); BitcoinStore.open = null } },
             right = { RoundButton(label = "Wallet details", onClick = { BitcoinStore.infoFor = w }) { Icon(Glyph.Info, c.brass, 20.dp) } },
-            title = w.name,
         )
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            // As on iPhone: the kind's symbol in a tile with the kind and KEY beside it, then the balance, left-aligned.
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
-                Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(c.card), contentAlignment = Alignment.Center) { KindIcon(kindOf(d), c.brass, 24.dp) }
-                Text(kindText(d), style = Brand.small, color = c.grey, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                vaultState(w, v)?.let { VaultPill(it) }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(Amount.btc(v?.balance ?: 0L), style = Brand.font(30, FontWeight.Bold), color = c.ink, maxLines = 1, modifier = Modifier.alignByBaseline())
-                    Text("BTC", style = Brand.font(13, FontWeight.SemiBold, 1.5), color = c.brass, modifier = Modifier.alignByBaseline())
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    KindIcon(kindOf(d), c.brass, 22.dp)
+                    Text(w.name, style = Brand.font(18, FontWeight.Bold), color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                Text(kindName(d) + "  ·  KEY ${d?.fingerprint?.hex() ?: ""}", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                vaultState(w, v)?.let {
+                    Spacer(Modifier.height(8.dp))
+                    VaultPill(it)
+                    Text(vStateLine(it), style = Brand.small, color = if (it == VState.Open) c.danger else c.grey, modifier = Modifier.padding(top = 4.dp))
+                }
+                Spacer(Modifier.height(14.dp))
+                Text("${Amount.btc(v?.balance ?: 0L)} BTC", style = Brand.font(34, FontWeight.Bold), color = c.ink)
                 val fiat = BitcoinStore.fiat(v?.balance ?: 0L)
-                val u = v?.unconfirmed ?: 0L
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("${Amount.sats(v?.balance ?: 0L)} sats" + (fiat?.let { " · $it" } ?: ""), style = Brand.small, color = c.grey)
-                    if (u != 0L) Text("· ${if (u > 0) "+" else "-"}${Amount.sats(kotlin.math.abs(u))} unconfirmed", style = Brand.small, color = c.brass)
+                Text("${Amount.sats(v?.balance ?: 0L)} sats" + (fiat?.let { "  ·  $it" } ?: ""), style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 2.dp))
+                if ((v?.unconfirmed ?: 0L) != 0L) {
+                    val u = v!!.unconfirmed
+                    Text("${if (u > 0) "+" else "−"}${Amount.sats(kotlin.math.abs(u))} sats unconfirmed", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 4.dp))
                 }
-                vaultState(w, v)?.let { Text(vStateLine(it), style = Brand.small, color = if (it == VState.Open) c.danger else c.grey) }
             }
             WalletStatus(w, ctx)
             ChipsRow(d, v, showLow, { showLow = !showLow }, showExposed, { showExposed = !showExposed })
@@ -458,7 +447,7 @@ private fun BtcWalletPage(w: BitcoinWallet) {
                 move = MoveReq(ids, v!!.nextReceive); tab = 2; showExposed = false
             }
             val tabs = listOf("History" to R.drawable.btc_history, "Receive" to R.drawable.btc_receive, "Send" to R.drawable.btc_send, "Coins" to R.drawable.btc_coins)
-            TabBar {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 tabs.forEachIndexed { i, t -> Tab(t.first, t.second, active = tab == i, Modifier.weight(1f)) { if (i != tab) { move = null; bump = null }; tab = i } }
             }
             when (tab) {
@@ -480,9 +469,9 @@ private fun BtcWalletPage(w: BitcoinWallet) {
 private val syncTimeFmt = SimpleDateFormat("d MMM, HH:mm", Locale.UK)
 private val rowTimeFmt = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.UK)
 
-private fun syncedText(w: BitcoinWallet, live: Boolean = false): String {
-    if (w.data.syncedAt == 0) return "Read from the server"
-    return (if (live) "Live · read " else "Read ") + syncTimeFmt.format(Date(w.data.syncedAt * 1000L)) + (if (w.data.tip > 0) " · block ${w.data.tip}" else "")
+private fun syncedText(w: BitcoinWallet): String {
+    if (w.data.syncedAt == 0) return "Not read from a server yet"
+    return "Read " + syncTimeFmt.format(Date(w.data.syncedAt * 1000L)) + (if (w.data.tip > 0) "  ·  block ${w.data.tip}" else "")
 }
 
 /** The status lines (read chip, sync error, Live). Isolated so the fast-changing live/sync fields recompose only
@@ -492,7 +481,10 @@ private fun WalletStatus(w: BitcoinWallet, ctx: android.content.Context) {
     val c = Brand.c
     SyncChip(w, ctx)
     if (!BitcoinStore.syncBusy) BitcoinStore.syncError?.let { Text(it, style = Brand.small, color = c.danger) }
-    if (BitcoinStore.live) BitcoinStore.liveNote?.let { Text(it, style = Brand.font(13, FontWeight.SemiBold), color = c.brass) }
+    if (BitcoinStore.live) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(c.good))
+        Text("Live" + (BitcoinStore.liveNote?.let { " · $it" } ?: ""), style = Brand.small, color = c.good)
+    }
 }
 
 /** The read status, tappable to read the wallet again. */
@@ -500,7 +492,7 @@ private fun WalletStatus(w: BitcoinWallet, ctx: android.content.Context) {
 private fun SyncChip(w: BitcoinWallet, ctx: android.content.Context) {
     val c = Brand.c
     val s = BitcoinStore
-    val label = if (s.syncBusy) (s.syncNote ?: "Reading…") else syncedText(w, s.live)
+    val label = if (s.syncBusy) (s.syncNote ?: "Reading…") else syncedText(w)
     Box(
         Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50))
             .clickable(enabled = !s.syncBusy) { s.syncOpen(ctx) }.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -522,14 +514,14 @@ private fun ChipsRow(d: Descriptor?, v: WalletView?, lowOpen: Boolean, toggleLow
         if (set != null && v != null) {
             val left = set.unused(false, v.nextReceive)
             val low = left < AddressSet.LOW_RECEIVE || set.unused(true, v.nextChange) < AddressSet.LOW_CHANGE
-            Chip(R.drawable.btc_list, if (left == 1) "1 address left" else "$left addresses left", alert = low, open = lowOpen, onClick = toggleLow)
+            Chip(if (left == 1) "1 address left" else "$left addresses left", alert = low, open = lowOpen, onClick = toggleLow)
         }
-        if (exposed > 0) Chip(R.drawable.btc_eye, if (exposed == 1) "1 coin exposed" else "$exposed coins exposed", alert = true, open = expOpen, onClick = toggleExp)
+        if (exposed > 0) Chip(if (exposed == 1) "1 coin exposed" else "$exposed coins exposed", alert = true, open = expOpen, onClick = toggleExp)
     }
 }
 
 @Composable
-private fun Chip(icon: Int, text: String, alert: Boolean, open: Boolean, onClick: () -> Unit) {
+private fun Chip(text: String, alert: Boolean, open: Boolean, onClick: () -> Unit) {
     val c = Brand.c
     val tint = if (alert) c.danger else c.brass
     val edge = if (alert) c.danger.copy(alpha = 0.45f) else c.line
@@ -538,7 +530,7 @@ private fun Chip(icon: Int, text: String, alert: Boolean, open: Boolean, onClick
             .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 11.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
+            Box(Modifier.size(7.dp).clip(CircleShape).background(tint))
             Text(text, style = Brand.font(13, FontWeight.SemiBold), color = c.ink, maxLines = 1)
             Icon(Glyph.Down, c.grey, 14.dp, Modifier.rotate(if (open) 180f else 0f))
         }
@@ -705,6 +697,7 @@ private fun HistoryTab(w: BitcoinWallet, d: Descriptor?, v: WalletView?, ctx: an
         Card { Text("No transactions yet. Receive shows an address to pay into.", style = Brand.body, color = c.grey) }
         return
     }
+    SectionLabel("History")
     Card(padding = 0.dp) {
         v.rows.forEachIndexed { i, row ->
             if (i > 0) Hairline()
@@ -822,7 +815,7 @@ private fun AddressBrowser(d: Descriptor, v: WalletView, onPickReceive: (Long) -
     Row(verticalAlignment = Alignment.CenterVertically) {
         SectionLabel("All addresses"); Spacer(Modifier.weight(1f)); LinkText("Close") { onClose() }
     }
-    TabBar {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         Tab("Receive", R.drawable.btc_receive, active = !change, Modifier.weight(1f)) { change = false; query = "" }
         Tab("Change", R.drawable.btc_coins, active = change, Modifier.weight(1f)) { change = true; query = "" }
     }
@@ -917,21 +910,17 @@ private fun SmallButton(label: String, onClick: () -> Unit) {
 @Composable
 private fun Tab(title: String, icon: Int, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Brand.c
+    val fg = if (active) c.onBrass else c.grey
     Column(
-        modifier.clip(RoundedCornerShape(10.dp)).background(if (active) c.line else Color.Transparent)
-            .clickable(onClick = onClick).heightIn(min = 56.dp).padding(vertical = 8.dp),
+        modifier.clip(RoundedCornerShape(12.dp)).background(if (active) c.brassFill else c.card)
+            .then(if (active) Modifier else Modifier.border(1.dp, c.line, RoundedCornerShape(12.dp)))
+            .clickable(onClick = onClick).padding(vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(icon), contentDescription = null, tint = if (active) c.brass else c.grey, modifier = Modifier.size(20.dp))
-        Text(title, style = Brand.font(12, if (active) FontWeight.Bold else FontWeight.SemiBold), color = if (active) c.ink else c.grey, maxLines = 1)
+        androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(icon), contentDescription = null, tint = fg, modifier = Modifier.size(19.dp))
+        Text(title, style = Brand.font(11, FontWeight.SemiBold), color = fg, maxLines = 1)
     }
-}
-
-/** The bar the tabs sit in: one card, as on iPhone. */
-@Composable
-private fun TabBar(content: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Brand.c.card).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), content = content)
 }
 
 /** A row's small round icon: a clock while it waits for a block, then the arrow in or out. */
