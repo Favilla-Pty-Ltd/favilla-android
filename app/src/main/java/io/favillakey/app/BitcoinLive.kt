@@ -84,6 +84,7 @@ object BitcoinLive {
             BitcoinStore.invalidateView(w.id)
         }
         runCatching { conn.call("blockchain.headers.subscribe", emptyList()) }
+        BitcoinStore.persistNow()
         BitcoinStore.live = true
 
         val changed = Channel<Pair<String, String>>(Channel.CONFLATED)
@@ -114,6 +115,7 @@ object BitcoinLive {
                     val grew = runCatching { WalletSync.refresh(d, w.data, h, conn) }.getOrDefault(false)
                     if (grew) runCatching { WalletSync.subscribe(d, w.data, conn) }.getOrNull()?.forEach { (hh, ss) -> scriptWallet[hh] = w; status[hh] = ss }
                     BitcoinStore.invalidateView(w.id)
+                    BitcoinStore.persistNow()
                     val after = BitcoinStore.view(w)?.balance ?: 0L
                     BitcoinStore.liveNote = when {
                         after > before -> "Payment arriving in ${w.name}"
@@ -126,7 +128,7 @@ object BitcoinLive {
                     if (!running || conn.closed) break
                     var moved = false
                     for (w in BitcoinStore.wallets.toList()) if (height > w.data.tip) { WalletSync.newTip(w.data, height); BitcoinStore.invalidateView(w.id); moved = true }
-                    if (moved) BitcoinStore.liveNote = "New block $height"
+                    if (moved) { BitcoinStore.persistNow(); BitcoinStore.liveNote = "New block $height" }
                 }
             },
             scope.launch { while (isActive && running && !conn.closed) { delay(50_000); runCatching { conn.call("server.ping", emptyList()) } } },

@@ -142,10 +142,13 @@ object BitcoinStore {
     }
 
     fun remove(w: BitcoinWallet, ctx: Context?) {
-        wallets.remove(w); if (open?.id == w.id) open = null; viewCache.remove(w.id); ctx?.let { persist(it) }
+        wallets.remove(w); if (open?.id == w.id) open = null; viewCache.remove(w.id)
+        ctx?.let { it.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("data_${w.id}").apply(); persist(it) }
     }
 
-    // ---- Persistence (name + descriptor only; the transactions re-sync). Not used while a demo is loaded.
+    // ---- Persistence. The wallet (name + descriptor) and its last-read data (balances, transactions, histories)
+    // are both kept, so a wallet shows its last-known balance and history at once on open, before the fresh read.
+    // Not used while a demo is loaded.
 
     private const val PREFS = "favilla_btc"
     private const val SEP = "\u0001"
@@ -153,6 +156,7 @@ object BitcoinStore {
     fun ensureLoaded(ctx: Context) {
         if (loaded || loadedDemo != null) return
         loaded = true
+        appContext = ctx.applicationContext
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         currency = p.getString("currency", "") ?: ""
         server = p.getString("server", "")?.takeIf { it.isNotBlank() }?.let { ElectrumServer.parse(it) }
@@ -160,7 +164,11 @@ object BitcoinStore {
         for (line in saved.split("\n")) {
             if (line.isBlank()) continue
             val f = line.split(SEP)
-            if (f.size >= 3 && Descriptor.parse(f[2]) != null) wallets.add(BitcoinWallet(f[0], f[1], f[2]))
+            if (f.size >= 3 && Descriptor.parse(f[2]) != null) {
+                val w = BitcoinWallet(f[0], f[1], f[2])
+                p.getString("data_${f[0]}", null)?.let { js -> runCatching { readData(js) }.getOrNull()?.let { w.data = it } }
+                wallets.add(w)
+            }
         }
     }
 
@@ -169,7 +177,42 @@ object BitcoinStore {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val lines = wallets.joinToString("\n") { "${it.id}$SEP${it.name.replace(SEP, " ").replace("\n", " ")}$SEP${it.descriptor}" }
         val serverText = server?.let { (if (it.tls) "ssl://" else "tcp://") + it.host + ":" + it.port } ?: ""
-        p.edit().putString("wallets", lines).putString("currency", currency).putString("server", serverText).apply()
+        val e = p.edit().putString("wallets", lines).putString("currency", currency).putString("server", serverText)
+        for (w in wallets) e.putString("data_${w.id}", writeData(w.data))
+        e.apply()
+    }
+
+    /** The last-read wallet data as JSON (org.json is built into Android). Raw transactions are hex, so no escaping worries. */
+    private fun writeData(d: WalletData): String {
+        val o = org.json.JSONObject()
+        o.put("tip", d.tip).put("receiveUsed", d.receiveUsed).put("changeUsed", d.changeUsed).put("syncedAt", d.syncedAt)
+        val txs = org.json.JSONObject()
+        for ((id, st) in d.txs) txs.put(id, org.json.JSONObject().put("raw", st.raw).put("height", st.height))
+        o.put("txs", txs)
+        val times = org.json.JSONObject()
+        for ((h, t) in d.times) times.put(h.toString(), t)
+        o.put("times", times)
+        d.histories?.let { hs ->
+            val histories = org.json.JSONObject()
+            for ((script, one) in hs) { val m = org.json.JSONObject(); for ((id, h) in one) m.put(id, h); histories.put(script, m) }
+            o.put("histories", histories)
+        }
+        return o.toString()
+    }
+
+    private fun readData(js: String): WalletData {
+        val o = org.json.JSONObject(js)
+        val d = WalletData()
+        d.tip = o.optInt("tip"); d.receiveUsed = o.optInt("receiveUsed"); d.changeUsed = o.optInt("changeUsed"); d.syncedAt = o.optInt("syncedAt")
+        val txs = o.optJSONObject("txs"); if (txs != null) for (id in txs.keys()) { val st = txs.getJSONObject(id); d.txs[id] = WalletData.StoredTx(st.getString("raw"), st.getInt("height")) }
+        val times = o.optJSONObject("times"); if (times != null) for (h in times.keys()) d.times[h.toInt()] = times.getInt(h)
+        val histories = o.optJSONObject("histories")
+        if (histories != null) {
+            val hs = HashMap<String, Map<String, Int>>()
+            for (script in histories.keys()) { val m = histories.getJSONObject(script); val one = HashMap<String, Int>(); for (id in m.keys()) one[id] = m.getInt(id); hs[script] = one }
+            d.histories = hs
+        }
+        return d
     }
 
     fun setCurrency(value: String, ctx: Context) { currency = value; price = null; priceProblem = null; persist(ctx); refreshPrice(force = true) }
@@ -254,6 +297,7 @@ object BitcoinStore {
                     WalletSync.sync(d, w.data, conn, now = (System.currentTimeMillis() / 1000).toInt()) { note -> syncNote = note }
                     runCatching { rates = WalletSync.feeRates(conn) }
                     viewCache.remove(w.id)                 // the data was changed in place; drop the cached view
+                    persistNow()                           // keep the on-disk cache current
                     syncNote = "Synced via ${server.host}" + (if (conn.pinned) " · pinned certificate" else "")
                     conn.close(); syncBusy = false
                     return@launch
@@ -265,6 +309,9 @@ object BitcoinStore {
             syncError = "Couldn't reach a server: ${lastErr ?: "no answer"}"; syncNote = null; syncBusy = false
         }
     }
+
+    /** Write the current wallet data to the on-disk cache, using the app context kept from the first sync. */
+    fun persistNow() { appContext?.let { runCatching { persist(it) } } }
 
     /** Called when a wallet is closed, so a stale status line does not carry to the next one. */
     fun clearSyncStatus() { syncJob?.cancel(); syncBusy = false; syncNote = null; syncError = null }

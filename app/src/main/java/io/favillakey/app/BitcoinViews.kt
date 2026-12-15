@@ -364,7 +364,8 @@ private fun BtcWalletPage(w: BitcoinWallet) {
     var scanningBatch by remember(w.id) { mutableStateOf(false) }
     var batchProblem by remember(w.id) { mutableStateOf<String?>(null) }
     // Read the wallet from a server the first time it is opened (unless it is a demo wallet); get the price for fiat.
-    androidx.compose.runtime.LaunchedEffect(w.id) { if (w.data.txs.isEmpty()) BitcoinStore.syncOpen(ctx); BitcoinStore.refreshPrice() }
+    // Show the last-read data at once (it is cached), then refresh from a server in the background.
+    androidx.compose.runtime.LaunchedEffect(w.id) { BitcoinStore.syncOpen(ctx); BitcoinStore.refreshPrice() }
 
     if (scanningBatch) {
         val k = d?.addresses?.nextBatch ?: 0L
