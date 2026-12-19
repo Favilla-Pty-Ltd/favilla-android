@@ -112,6 +112,7 @@ fun VaultScreen(m: AppModel) {
     if (open != null) { AccountPage(m, open); return }
     if (m.importPlan != null) { ImportScreen(m); return }
     if (m.folderShown) { FolderScreen(m); return }
+    if (m.backupShown) { BackupScreen(m); return }
     if (m.adding) { AddPage(m); return }
     val page = m.page
     val logins = page.logins
@@ -184,6 +185,12 @@ fun VaultScreen(m: AppModel) {
                     FolderStore.Phase.LOCKED -> "${m.folder.sealedCount} sealed file${if (m.folder.sealedCount == 1) "" else "s"}, locked"
                     FolderStore.Phase.OPEN -> "Open"
                 }) { m.openFolder() }
+            }
+            SectionLabel("Backup", color = c.grey, modifier = Modifier.padding(top = 10.dp))
+            Card(padding = 0.dp) {
+                val i = m.vaultInfo
+                ListRow("Vault backup", if (i == null) "Passkeys and passwords, through this phone to the vault relay"
+                    else (dateTimeText(i.lastBackup)?.let { "Last backup $it" } ?: "Never backed up") + (if (i.dirty) " · changes since" else "")) { m.openBackup() }
             }
             Text(
                 "Health is scored on the KEY when a password is saved or imported. The list is read over the app's locked channel; no password leaves the KEY to be shown here.",
@@ -276,6 +283,51 @@ fun TidyCard(m: AppModel, d: AppChannel.DupCount) {
 }
 
 // ---- One account's page
+
+fun dateTimeText(unix: Long): String? =
+    if (unix <= 0) null else SimpleDateFormat("d MMM yyyy, h:mm a", Locale.forLanguageTag("en-AU")).format(Date(unix * 1000))
+
+/** VAULT > Vault backup (firmware issue #131, 19 Dec 2026): the twin of the
+ *  iPhone app's Settings > BACKUP > Vault backup page. */
+@Composable
+fun BackupScreen(m: AppModel) {
+    val c = Brand.c
+    val i = m.vaultInfo
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+        Row(Modifier.padding(vertical = 14.dp)) {
+            Text("Back", style = Brand.font(15, FontWeight.SemiBold), color = c.brass,
+                modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50)).clickable { m.backupShown = false }.padding(horizontal = 18.dp, vertical = 12.dp))
+        }
+        Text("Vault backup", style = Brand.headline, color = c.ink)
+        Spacer(Modifier.height(16.dp))
+        Card {
+            if (i != null) {
+                Text("Last backup: " + (dateTimeText(i.lastBackup) ?: "never"), style = Brand.body, color = c.ink)
+                Text(
+                    "${i.records} record${if (i.records == 1) "" else "s"}" + (if (i.dirty) " · changes since the last backup" else "") + " · relay ${i.relay}",
+                    style = Brand.small, color = if (i.dirty) c.brass else c.grey, modifier = Modifier.padding(top = 6.dp),
+                )
+            } else {
+                Text("Ask the KEY for its backup state: Refresh, with the KEY in VAULT mode and its VAULT PIN in.", style = Brand.small, color = c.grey)
+            }
+            m.vaultNote?.let { Text(it, style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 8.dp)) }
+        }
+        Spacer(Modifier.height(14.dp))
+        m.loading?.let { Text(it, style = Brand.small, color = c.grey, modifier = Modifier.padding(bottom = 12.dp)) }
+        m.asking?.let { AskingCard(it); Spacer(Modifier.height(12.dp)) }
+        Messages(m, Modifier.padding(bottom = 12.dp))
+        BrandButton(if (m.loading != null) "WORKING" else "BACK UP NOW", enabled = !m.busy) { m.vaultBackup() }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f)) { BrandButton("RESTORE", filled = false, enabled = !m.busy) { m.vaultRestore() } }
+            Box(Modifier.weight(1f)) { BrandButton("REFRESH", filled = false, enabled = !m.busy) { m.vaultCheck(quiet = false) } }
+        }
+        Text(
+            "In VAULT mode, with its VAULT PIN in, the KEY backs up its passkeys and passwords through this phone. The KEY decides when a backup is due and asks for it; these buttons are for doing it now. The KEY signs the backup and checks a restore; this phone only carries it to the vault relay and sees ciphertext.",
+            style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 16.dp, bottom = 28.dp),
+        )
+    }
+}
 
 fun dateText(unix: Long): String? =
     if (unix <= 0) null else SimpleDateFormat("d MMM yyyy", Locale.forLanguageTag("en-AU")).format(Date(unix * 1000))

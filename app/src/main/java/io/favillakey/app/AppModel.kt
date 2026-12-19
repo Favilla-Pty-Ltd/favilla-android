@@ -17,6 +17,7 @@ import io.favillakey.protocol.Accounts
 import io.favillakey.protocol.AppChannel
 import io.favillakey.protocol.KeyChannel
 import io.favillakey.protocol.KeyFailure
+import io.favillakey.protocol.VaultCourier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -86,6 +87,13 @@ class AppModel(private val ctx: Context) {
     // The sealed folder
     val folder = FolderStore(ctx)
     var folderShown by mutableStateOf(false)
+
+    // The vault backup (firmware issue #131, 19 Dec 2026): VAULT mode only
+    var backupShown by mutableStateOf(false)
+    var vaultInfo by mutableStateOf<AppChannel.VaultInfo?>(null)
+    var vaultNote by mutableStateOf<String?>(null)      // why the KEY gave no backup state
+    private var lastAsk = 0
+    private var lastAskAt = 0L
     var pendingShare by mutableStateOf<android.net.Uri?>(null)
 
     // Import
@@ -110,10 +118,12 @@ class AppModel(private val ctx: Context) {
         withBluetooth {
             job = scope.launch {
                 loading = what; error = null; notice = null; needsPairing = false
+                courierRan = false
                 try {
                     KeyClient.session(ctx) { ch, hello ->
                         life = hello.life
                         work(ch, hello)
+                        vaultAsks(ch, hello)
                     }
                 } catch (e: NotPaired) {
                     error = e.text; needsPairing = true
@@ -398,26 +408,85 @@ class AppModel(private val ctx: Context) {
         readList(ch)
     }
 
-    /** Back up the vault to the relay through the phone (KEY in NOSTR Bluetooth
-     *  mode). The phone only carries ciphertext. Mirrors the iPhone app. */
-    fun vaultBackup() = run("Backing up the vault") { ch, _ ->
-        when (val r = VaultRun.backup(ch, { KeyClient.log(it) }, { loading = it })) {
+    // ---- the vault backup courier (firmware issue #131, 19 Dec 2026)
+    //
+    // Backup and restore are in VAULT mode only: the courier runs on a VAULT
+    // session (HELLO life 2, the VAULT PIN in). It runs when the owner taps
+    // BACK UP NOW or RESTORE, or when the KEY asks: an asked bit in VAULT_INFO
+    // (sent once on every VAULT session this model opens with the PIN in) or a
+    // 0xBB nudge with bit0 or bit1 heard on that session. Never because dirty
+    // is 1: the KEY decides when a backup is due. The sign-in sheet has its
+    // own sessions and never looks at those bits.
+
+    private var courierRan = false
+
+    /** One run on an open VAULT session. The phone only carries ciphertext. */
+    private suspend fun courier(ch: KeyChannel, hello: AppChannel.Hello, backup: Boolean) {
+        courierRan = true
+        VaultCourier.gate(hello.life)?.let { throw KeyFailure(it) }
+        loading = if (backup) "Backing up the vault" else "Restoring the vault"
+        val r = if (backup) VaultRun.backup(ch, { KeyClient.log(it) }, { loading = it })
+                else VaultRun.restoreOnly(ch, { KeyClient.log(it) }, { loading = it })
+        when (r) {
             is VaultOutcome.BackedUp -> notice = "Backed up. The relay holds ${r.records} record" + (if (r.records == 1) "." else "s.")
-            is VaultOutcome.Failed -> throw KeyFailure(r.why)
-            else -> {}
+            is VaultOutcome.Restored -> notice =
+                if (r.result == 11) "The relay has no backup for this KEY yet."
+                else if (r.result != 0) VaultCourier.words(r.result)
+                else "Restored: ${r.added} added, ${r.removed} removed."
+            is VaultOutcome.Failed -> throw KeyFailure(VaultCourier.said(r.why, hello.life))
+        }
+        readVaultInfo(ch)
+    }
+
+    private suspend fun readVaultInfo(ch: KeyChannel): AppChannel.VaultInfo? = try {
+        val i = VaultRun.info(ch)
+        if (i.status == 0) { vaultInfo = i; vaultNote = null } else vaultNote = VaultCourier.words(i.status)
+        i
+    } catch (e: KeyFailure) {
+        vaultNote = VaultCourier.said(e.text, 2); null
+    }
+
+    /** After a job on a VAULT session with the PIN in: VAULT_INFO, and the
+     *  KEY's asks (its asked bits, or a nudge heard on this session). The same
+     *  ask within 2 minutes is one run: the KEY keeps an ask that long. */
+    private suspend fun vaultAsks(ch: KeyChannel, hello: AppChannel.Hello) {
+        if (hello.life != 2) return
+        if (courierRan) { courierRan = false; ch.vaultAsk = 0; return }
+        val i = readVaultInfo(ch)
+        val bits = ((i?.asked ?: 0) or ch.vaultAsk) and 3
+        ch.vaultAsk = 0
+        if (bits == 0) return
+        val now = System.currentTimeMillis()
+        if (bits == lastAsk && now - lastAskAt < 120_000) return
+        lastAsk = bits; lastAskAt = now
+        KeyClient.log("vault: the KEY asks %02x".format(bits))
+        try { courier(ch, hello, bits and 1 != 0) } catch (e: KeyFailure) { error = e.text } finally { courierRan = false }
+    }
+
+    fun vaultBackup() = run("Backing up the vault") { ch, hello -> courier(ch, hello, true) }
+
+    /** Restore: the relay's copy is checked by the KEY and merged into it. */
+    fun vaultRestore() = run("Restoring the vault") { ch, hello -> courier(ch, hello, false) }
+
+    /** The Backup page's Refresh, and the quiet look when VAULT comes to the
+     *  front: one session, HELLO, and the asks. A KEY that is off or out of
+     *  reach is not an error here. */
+    fun vaultCheck(quiet: Boolean = true) {
+        if (demo != null || !paired || job?.isActive == true) return
+        if (!quiet) { run("Asking the KEY about its backup") { _, hello -> VaultCourier.gate(hello.life)?.let { throw KeyFailure(it) } }; return }
+        job = scope.launch {
+            courierRan = false
+            try {
+                KeyClient.session(ctx) { ch, hello -> life = hello.life; vaultAsks(ch, hello) }
+            } catch (e: Exception) {
+                KeyClient.log("vault check: ${(e as? KeyFailure)?.text ?: e.javaClass.simpleName}")
+            } finally {
+                loading = null; asking = null
+            }
         }
     }
 
-    /** Restore the vault from the relay's copy (merge into the KEY). */
-    fun vaultRestore() = run("Restoring the vault") { ch, _ ->
-        when (val r = VaultRun.restoreOnly(ch, { KeyClient.log(it) }, { loading = it })) {
-            is VaultOutcome.Restored -> notice =
-                if (r.result == 11) "The relay has no backup for this KEY yet."
-                else "Restored: ${r.added} added, ${r.removed} removed."
-            is VaultOutcome.Failed -> throw KeyFailure(r.why)
-            else -> {}
-        }
-    }
+    fun openBackup() { error = null; notice = null; screen = Screen.Vault; backupShown = true; vaultCheck() }
 
     fun tidy() = run("Asking the KEY") { ch, hello ->
         vaultOnly(hello)
@@ -492,7 +561,9 @@ class AppModel(private val ctx: Context) {
         if (s != Screen.Pair) stopSearch()
         switchTo = 0
         screen = s
+        if (s != Screen.Vault) backupShown = false
         if (s == Screen.Vault && !loaded && paired && demo == null) refresh()
+        else if (s == Screen.Vault) vaultCheck()
     }
 
     // ---- the hand-over page (open a door the KEY isn't in yet)

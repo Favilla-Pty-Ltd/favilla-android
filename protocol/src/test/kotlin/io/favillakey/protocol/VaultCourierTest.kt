@@ -49,4 +49,38 @@ class VaultCourierTest {
         assertEquals("No backup found on the relay.", VaultCourier.words(11))
         assertEquals("The KEY answered code 99.", VaultCourier.words(99))
     }
+
+    // Firmware issue #131: backup and restore are in VAULT mode only.
+    @Test fun issue131Words() {
+        assertEquals("Backup is in VAULT mode. Restart the KEY and choose VAULT.", VaultCourier.words(2))
+        assertEquals("The KEY's signer chip needs its v31 firmware.", VaultCourier.words(3))
+        assertEquals("The KEY is locked. Enter the VAULT PIN on the KEY.", VaultCourier.words(4))
+        assertEquals("Backup is in VAULT mode. Restart the KEY and choose VAULT.", VaultCourier.refusal(0x04))
+        assertEquals("Enter the VAULT PIN on the KEY.", VaultCourier.refusal(0x05))
+        assertEquals("busy", VaultCourier.refusal(0x06))
+    }
+
+    @Test fun onlyAVaultSessionWithThePinInRuns() {
+        assertEquals(VaultCourier.PIN_LINE, VaultCourier.gate(1))
+        assertNull(VaultCourier.gate(2))
+        assertEquals(VaultCourier.VAULT_MODE_LINE, VaultCourier.gate(3))
+        assertEquals(VaultCourier.VAULT_MODE_LINE, VaultCourier.gate(4))
+        // 0xBF 0x04 in VAULT mode is older firmware, not the wrong mode.
+        assertEquals("This needs newer KEY firmware.", VaultCourier.said(VaultCourier.VAULT_MODE_LINE, 2))
+        assertEquals(VaultCourier.VAULT_MODE_LINE, VaultCourier.said(VaultCourier.VAULT_MODE_LINE, 3))
+        assertEquals("x", VaultCourier.said("x", 2))
+    }
+
+    @Test fun nudgeAsks() {
+        assertEquals(1, VaultCourier.nudgeAsk(byteArrayOf(1, 0, 0, 0, 0, 1)))
+        assertEquals(2, VaultCourier.nudgeAsk(byteArrayOf(1, 0, 0, 0, 0, 2, 1)))
+        assertEquals(0, VaultCourier.nudgeAsk(byteArrayOf(1, 0, 0, 0, 0, 4)))      // bit2 is CIPHER's, not the vault's
+        assertEquals(0, VaultCourier.nudgeAsk(byteArrayOf(1, 0, 0, 0, 0)))         // an older KEY's 5-byte nudge
+    }
+
+    // The KEY reads the event with a strict scanner: it must arrive byte for byte.
+    @Test fun objectTextKeepsSpacesAndOrder() {
+        val frame = "[\"EVENT\",\"v\", { \"sig\" : \"ab\",\"content\":\"\u00e9\" ,\"kind\":30078 } ]"
+        assertEquals("{ \"sig\" : \"ab\",\"content\":\"\u00e9\" ,\"kind\":30078 }", VaultCourier.objectText(frame))
+    }
 }

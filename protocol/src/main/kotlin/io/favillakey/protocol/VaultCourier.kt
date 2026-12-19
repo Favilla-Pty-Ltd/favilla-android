@@ -10,10 +10,46 @@
 //   0x41 VAULT_DONE  [ok][relay message] -> 0xB1 [status]
 //   0x42 VAULT_PUT   [total u32][offset u32][bytes] -> 0xBE [state][result][added u16][removed u16]
 // The phone sees ciphertext only and can't alter a record.
+//
+// Firmware issue #131 (19 Dec 2026, KEY 11ih with G0 v31): backup and restore
+// are in VAULT mode and only there. The four commands answer on a VAULT session
+// (HELLO life 2, the VAULT PIN in); in NOSTR mode, and in VAULT mode on older
+// firmware, they answer 0xBF 0x04. The bytes are unchanged. The relay's event
+// goes to the KEY exactly as the relay sent it (objectText): the KEY reads it
+// with a strict scanner, so it must never be decoded and encoded again.
 package io.favillakey.protocol
 
 object VaultCourier {
     const val PUT_CHUNK = 32_000
+
+    /** Issue #131's words. */
+    const val VAULT_MODE_LINE = "Backup is in VAULT mode. Restart the KEY and choose VAULT."
+    const val PIN_LINE = "Enter the VAULT PIN on the KEY."
+    const val OLDER_FIRMWARE = "This needs newer KEY firmware."
+
+    /** HELLO's life decides before anything is asked: 1 is VAULT with the PIN
+     *  not in, 3 and 4 are not VAULT. null: go on. */
+    fun gate(life: Int): String? = when (life) {
+        1 -> PIN_LINE
+        3, 4 -> VAULT_MODE_LINE
+        else -> null
+    }
+
+    /** A refusal's words on a session whose HELLO said VAULT with the PIN in:
+     *  0xBF 0x04 there is a KEY before 11ih, not the wrong mode. */
+    fun said(why: String, life: Int): String = if (why == VAULT_MODE_LINE && life == 2) OLDER_FIRMWARE else why
+
+    /** The words for 0xBF [status] to one of the four commands; "busy" for 0x06. */
+    fun refusal(status: Int): String = when (status) {
+        0x04 -> VAULT_MODE_LINE
+        0x05 -> PIN_LINE
+        0x06 -> "busy"
+        else -> AppChannel.statusText(status)
+    }
+
+    /** The nudge's vault asks (0xBB: [seq u32][replies waiting 1][vault asks 1]...):
+     *  bit0 back up, bit1 restore. 0 when the nudge carries none. */
+    fun nudgeAsk(body: ByteArray): Int = if (body.size >= 6) body.u8(5) and 3 else 0
 
     fun relayUrl(host: String): String? =
         if (host.isNotEmpty() && host.matches(Regex("^[A-Za-z0-9.-]+(:[0-9]{1,5})?$"))) "wss://$host" else null
@@ -22,9 +58,9 @@ object VaultCourier {
     fun words(code: Int): String = when (code) {
         0 -> "Done."
         1 -> "This KEY was set up before vault backups existed. Set it up again to get backup keys."
-        2 -> "The vault's publishing copy is missing. Open VAULT mode on the KEY once, then unlock it in NOSTR mode and try again."
-        3 -> "The KEY's signer chip firmware is too old for vault backups."
-        4 -> "The KEY is locked. Enter the NOSTR PIN on the KEY."
+        2 -> VAULT_MODE_LINE
+        3 -> "The KEY's signer chip needs its v31 firmware."
+        4 -> "The KEY is locked. Enter the VAULT PIN on the KEY."
         5 -> "The KEY has no link to the phone."
         6 -> "The KEY's clock isn't set. Keep the app connected a moment and try again."
         7 -> "The KEY couldn't export the vault."

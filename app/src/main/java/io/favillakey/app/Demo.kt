@@ -49,6 +49,8 @@ object Demo {
                 if (name == "vault-tidy") m.dup = AppChannel.DupCount(4, 1, 0)
                 if (name == "vault-add") m.adding = true
                 if (name == "vault-asking") m.asking = "Hold ENTER on the KEY to save example.com"
+                m.vaultInfo = AppChannel.VaultInfo(0, ByteArray(32), 1797059400, 108, true, 0, "vault.favillakey.io")
+                if (name == "vault-backup") m.backupShown = true
             }
             name.startsWith("nostr") -> m.screen = Screen.Nostr
             name.startsWith("btc") -> { BitcoinStore.loadDemo(name); m.screen = Screen.Bitcoin }

@@ -48,6 +48,10 @@ class KeyChannel(
     /** Called when an answer passes the MAC: only this phone's KEY holds the key that needs. */
     var onTrusted: (() -> Unit)? = null
     var log: ((String) -> Unit)? = null
+    /** The KEY's vault asks heard on this session (0xBB nudge, firmware issue
+     *  #131): bit0 back up, bit1 restore. Only the main app reads it; the sign-in
+     *  sheet leaves it alone. */
+    @Volatile var vaultAsk: Int = 0
 
     /** Feed one notification from 8F1A0006. Any thread. */
     fun onNotify(value: ByteArray) {
@@ -62,6 +66,11 @@ class KeyChannel(
         try {
             val a = AppChannel.open(m, creds)
             onTrusted?.invoke()
+            if (a.rsp == AppChannel.R_NUDGE) {      // unsolicited, counter 0: never an answer to a request
+                val bits = VaultCourier.nudgeAsk(a.body)
+                if (bits != 0) { vaultAsk = vaultAsk or bits; log?.invoke("nudge: vault asks %02x".format(bits)) }
+                return
+            }
             if (p != null && a.ctr == p.ctr) p.inbox.trySend(a)
         } catch (e: AppChannel.Unauthenticated) {
             if (p != null && e.cmd == p.cmd) {

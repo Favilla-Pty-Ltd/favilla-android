@@ -148,10 +148,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val inBitcoin = model.screen == Screen.Bitcoin && (BitcoinStore.open != null || BitcoinStore.adding || BitcoinStore.infoFor != null)
-                BackHandler(enabled = model.screen != Screen.Home || model.switchTo != 0 || model.open != null || model.adding || model.folderShown || inBitcoin) {
+                BackHandler(enabled = model.screen != Screen.Home || model.switchTo != 0 || model.open != null || model.adding || model.folderShown || model.backupShown || inBitcoin) {
                     when {
                         model.switchTo != 0 -> model.switchTo = 0
                         model.folderShown -> model.closeFolder()
+                        model.backupShown -> model.backupShown = false
                         model.open != null -> model.open = null
                         model.adding -> model.adding = false
                         model.screen == Screen.Bitcoin && BitcoinStore.infoFor != null -> BitcoinStore.infoFor = null
@@ -482,19 +483,9 @@ fun SettingsScreen(m: AppModel, providerOn: Boolean, openProviderSettings: () ->
                 Text("Not run against a KEY yet. The KEY's Bluetooth wake nudge and background push aren't wired, so it serves requests while the app has been open.", style = Brand.small, color = c.faint, modifier = Modifier.padding(top = 8.dp))
             }
             SectionLabel("Vault backup", Modifier.padding(top = 10.dp))
-            Card {
-                Text("Back up to your relay", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
-                Text(
-                    "In Bluetooth mode the KEY backs up its passkeys and passwords through this phone. The KEY signs the backup and checks a restore; this phone only carries it to the vault relay and sees ciphertext.",
-                    style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp, bottom = 14.dp),
-                )
-                BrandButton(if (m.loading != null) "WORKING" else "BACK UP NOW", enabled = !m.busy) { m.vaultBackup() }
-                Spacer(Modifier.height(10.dp))
-                BrandButton("RESTORE FROM THE RELAY", filled = false, enabled = !m.busy) { m.vaultRestore() }
-                m.loading?.let { Text(it, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 12.dp)) }
-                m.asking?.let { Spacer(Modifier.height(10.dp)); AskingCard(it) }
-                Messages(m, Modifier.padding(top = 12.dp))
-                Text("Needs the KEY in NOSTR Bluetooth mode and this app paired.", style = Brand.small, color = c.faint, modifier = Modifier.padding(top = 12.dp))
+            Card(padding = 0.dp) {
+                // Firmware issue #131: one row that says where it went, and goes there.
+                ListRow("Vault backup", "Backup and restore are in VAULT mode") { m.openBackup() }
             }
             SectionLabel("Passwords and passkeys", Modifier.padding(top = 10.dp))
             Card(padding = 0.dp) {

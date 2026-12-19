@@ -1,7 +1,8 @@
 // VaultBackup.kt - the vault's backup and restore through the phone over
 // Bluetooth (KEY 11q, firmware issue #14). The Android twin of the iPhone app's
-// Vault enum (App/VaultCourier.swift). The KEY (in NOSTR Bluetooth mode) has no
-// internet, so this phone is the courier: it fetches the relay's copy and hands
+// Vault enum (App/VaultCourier.swift). Since firmware issue #131 (19 Dec 2026)
+// this runs on a VAULT session only (HELLO life 2, the VAULT PIN in). The KEY
+// has no internet for this, so this phone is the courier: it fetches the relay's copy and hands
 // it to the KEY (VAULT_PUT), the KEY checks, merges, exports and signs, the
 // phone collects the signed frame (VAULT_GET) and publishes it to the relay,
 // and tells the KEY what the relay said (VAULT_DONE). The phone sees ciphertext
@@ -51,13 +52,13 @@ object VaultRelay {
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { inbox.trySend(null) }
         })
         try {
-            var best = -1L; var bestObj: String? = null; var got = false
+            var best = -1L; var bestObj: String? = null; var ended = false
             withTimeoutOrNull(timeoutMs) {
                 while (true) {
                     val s = inbox.receive() ?: break
                     val j = try { JSONArray(s) } catch (e: Exception) { continue }
                     when (j.optString(0)) {
-                        "EOSE" -> break
+                        "EOSE" -> { ended = true; break }
                         "CLOSED", "NOTICE" -> throw KeyFailure("The vault relay refused the request: " + j.optString(j.length() - 1))
                         "EVENT" -> {
                             val ev = j.optJSONObject(2) ?: continue
@@ -65,15 +66,16 @@ object VaultRelay {
                             if (!ev.optString("pubkey").equals(pubkeyHex, true)) continue
                             val at = ev.optLong("created_at", -1)
                             val obj = VaultCourier.objectText(s)
+                            // The KEY gets the text exactly as the relay sent it (issue #131: it
+                            // reads it with a strict scanner); the parsed copy is only looked at.
                             if (obj != null && at >= best) { best = at; bestObj = obj }
-                            got = true
                         }
                     }
                 }
             }
-            if (!got && bestObj == null) {
-                // A timeout with nothing at all means the relay never answered.
-            }
+            // No EOSE and no event: the relay never answered. That is not "no backup there":
+            // the KEY would then publish over a copy it had not merged.
+            if (!ended && bestObj == null) throw KeyFailure("The vault relay couldn't be reached.")
             bestObj
         } finally {
             ws.cancel()
@@ -110,25 +112,21 @@ object VaultRelay {
 object VaultRun {
     private fun refusal(a: AppChannel.Answer): String? {
         if (a.rsp != AppChannel.R_ERR) return null
-        return when (a.body.firstOrNull()?.toInt()?.and(0xFF) ?: 0xFF) {
-            0x04 -> "Your KEY isn't in Bluetooth mode. On the KEY: Settings > Network > Change mode > Bluetooth."
-            0x05 -> "Your KEY is locked. Enter the NOSTR PIN on the KEY."
-            0x06 -> "busy"
-            else -> AppChannel.statusText(a.body.u8(0))
-        }
+        return VaultCourier.refusal(a.body.firstOrNull()?.toInt()?.and(0xFF) ?: 0xFF)
     }
 
-    private suspend fun info(ch: KeyChannel): AppChannel.VaultInfo {
+    /** VAULT_INFO: it changes nothing on the KEY. */
+    suspend fun info(ch: KeyChannel): AppChannel.VaultInfo {
         val a = ch.request(AppChannel.C_VAULT_INFO, ByteArray(0), timeoutMs = 6000)
         refusal(a)?.let { throw KeyFailure(it) }
         val i = if (a.rsp == AppChannel.R_VAULT_INFO) AppChannel.parseVaultInfo(a.body) else null
-        return i ?: throw KeyFailure("The KEY doesn't have vault backup over Bluetooth yet (firmware 11q).")
+        return i ?: throw KeyFailure(VaultCourier.OLDER_FIRMWARE)
     }
 
     /** Steps 1 and 2: the relay's copy into the KEY. The KEY's verdict. */
     private suspend fun restore(ch: KeyChannel, i: AppChannel.VaultInfo, log: (String) -> Unit, step: (String) -> Unit): Triple<Int, Int, Int> {
-        val wss = VaultCourier.relayUrl(i.relay) ?: throw KeyFailure("The KEY named no vault relay.")
         if (i.status != 0 && i.status != 11) throw KeyFailure(VaultCourier.words(i.status))
+        val wss = VaultCourier.relayUrl(i.relay) ?: throw KeyFailure("The KEY named no vault relay.")
         step("Fetching the relay's copy")
         val copy = VaultRelay.fetchBackup(wss, i.pubkey.hex())
         val bytes = (copy ?: "").toByteArray(Charsets.UTF_8)
@@ -162,6 +160,7 @@ object VaultRun {
         val wss: String
         try {
             i = info(ch)
+            if (i.status != 0 && i.status != 11) return VaultOutcome.Failed(VaultCourier.words(i.status))
             wss = VaultCourier.relayUrl(i.relay) ?: return VaultOutcome.Failed("The KEY named no vault relay.")
             val (result, added, removed) = restore(ch, i, log, step)
             log("KEY merged the relay's copy: result $result, $added added, $removed removed")
