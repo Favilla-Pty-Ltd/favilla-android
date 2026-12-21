@@ -108,7 +108,8 @@ fun BrowserLinkRun(m: AppModel, job: BrowserLinkJob) {
         Text(headline, style = Brand.headline, color = if (warning) c.danger else c.ink)
         Card {
             SectionLabel(what, color = c.grey)
-            Text(f.site, style = Brand.font(30, FontWeight.Bold), color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+            // A long host name is set smaller so it is not broken inside its last part: it is what the owner checks against the KEY.
+            Text(f.site, style = Brand.font(if (f.site.length > 34) 17 else if (f.site.length > 20) 22 else 30, FontWeight.Bold), color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
             Text(if (f.user.isEmpty()) "The page gave no username" else "as ${f.user}", style = Brand.body, color = c.grey, modifier = Modifier.padding(top = 4.dp))
             Text("in $browser", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 2.dp))
         }
