@@ -397,6 +397,9 @@ class SheetActivity : ComponentActivity() {
             Purpose.PasskeyCreate -> "The site saves your passkey"
             Purpose.SavePassword -> if (change) "The old password is kept as an (old) copy" else "Favilla offers it at your next sign-in"
             Purpose.Code -> "The phone fills in the code"
+            // A passkey sign-in can be for a browser on another device that handed it to
+            // this phone, so the line names no app (firmware issue #135).
+            Purpose.PasskeySignIn -> "The site signs you in"
             else -> "$who signs you in"
         }
         Column(Modifier.fillMaxSize().background(c.bg).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
