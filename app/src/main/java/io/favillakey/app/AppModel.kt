@@ -90,6 +90,9 @@ class AppModel(private val ctx: Context) {
     val folder = FolderStore(ctx)
     var folderShown by mutableStateOf(false)
 
+    /** A login's page is showing Change password (firmware issue #133). Declared before init: a sample run sets it. */
+    var changing by mutableStateOf(false)
+
     // The browser link (firmware issue #136, 21 Dec 2026): sign up, change a password or sign in on a computer
     var linkShown by mutableStateOf(false)
     var linkJob by mutableStateOf<BrowserLinkJob?>(null)
@@ -363,9 +366,6 @@ class AppModel(private val ctx: Context) {
     }
 
     // ---- a password the owner brings (firmware issue #133, 21 Dec 2026)
-
-    /** A login's page is showing Change password. */
-    var changing by mutableStateOf(false)
 
     /** The text on the clipboard, for the PASTE button (the phone may say that Favilla pasted). */
     fun clipboardText(): String? = try {
