@@ -148,11 +148,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val inBitcoin = model.screen == Screen.Bitcoin && (BitcoinStore.open != null || BitcoinStore.adding || BitcoinStore.infoFor != null)
-                BackHandler(enabled = model.screen != Screen.Home || model.switchTo != 0 || model.open != null || model.adding || model.folderShown || model.backupShown || inBitcoin) {
+                BackHandler(enabled = model.screen != Screen.Home || model.switchTo != 0 || model.open != null || model.adding || model.folderShown || model.backupShown || model.linkShown || model.browsersShown || inBitcoin) {
                     when {
                         model.switchTo != 0 -> model.switchTo = 0
                         model.folderShown -> model.closeFolder()
                         model.backupShown -> model.backupShown = false
+                        model.browsersShown -> model.browsersShown = false
+                        model.linkShown -> model.closeLink()
                         model.open != null -> model.open = null
                         model.adding -> model.adding = false
                         model.screen == Screen.Bitcoin && BitcoinStore.infoFor != null -> BitcoinStore.infoFor = null

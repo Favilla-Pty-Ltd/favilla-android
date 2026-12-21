@@ -126,6 +126,12 @@ object Store : CounterStore {
     // ---- the Nostr client: how this phone reaches the KEY for it
 
     /** "bluetooth" (the KEY's NOSTR Bluetooth mode, over the paired app channel) or "wifi". */
+    /** The browsers this phone has paired for the browser link (firmware issue #136): a public key, a name and
+     *  a date each. Never a site, a username or a password. */
+    var pairedBrowsers: String
+        get() = prefs.getString("pairedBrowsers", null) ?: ""
+        set(v) { prefs.edit().putString("pairedBrowsers", v).apply() }
+
     var nostrRoute: String
         get() = prefs.getString("nostrRoute", null) ?: "wifi"
         set(v) { prefs.edit().putString("nostrRoute", v).apply() }

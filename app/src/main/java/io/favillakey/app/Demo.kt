@@ -51,6 +51,7 @@ object Demo {
                 if (name == "vault-asking") m.asking = "Hold ENTER on the KEY to save example.com"
                 m.vaultInfo = AppChannel.VaultInfo(0, ByteArray(32), 1797059400, 108, true, 0, "vault.favillakey.io")
                 if (name == "vault-backup") m.backupShown = true
+                if (name.startsWith("vault-link")) BrowserLinkSample.apply(m, name)
             }
             name.startsWith("nostr") -> m.screen = Screen.Nostr
             name.startsWith("btc") -> { BitcoinStore.loadDemo(name); m.screen = Screen.Bitcoin }

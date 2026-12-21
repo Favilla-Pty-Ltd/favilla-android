@@ -113,6 +113,8 @@ fun VaultScreen(m: AppModel) {
     if (m.importPlan != null) { ImportScreen(m); return }
     if (m.folderShown) { FolderScreen(m); return }
     if (m.backupShown) { BackupScreen(m); return }
+    if (m.browsersShown) { BrowsersScreen(m); return }
+    if (m.linkShown) { BrowserLinkScreen(m); return }
     if (m.adding) { AddPage(m); return }
     val page = m.page
     val logins = page.logins
@@ -185,6 +187,13 @@ fun VaultScreen(m: AppModel) {
                     FolderStore.Phase.LOCKED -> "${m.folder.sealedCount} sealed file${if (m.folder.sealedCount == 1) "" else "s"}, locked"
                     FolderStore.Phase.OPEN -> "Open"
                 }) { m.openFolder() }
+            }
+            SectionLabel("Computers", color = c.grey, modifier = Modifier.padding(top = 10.dp))
+            Card(padding = 0.dp) {
+                ListRow("Sign in on a computer", "Scan the QR the Favilla button in your browser shows: sign up, change a password or sign in") { m.openLink() }
+                Hairline()
+                val n = BrowserStore.browsers.size
+                ListRow("Paired browsers", if (n == 0) "None yet" else "$n paired") { m.error = null; m.notice = null; m.browsersShown = true }
             }
             SectionLabel("Backup", color = c.grey, modifier = Modifier.padding(top = 10.dp))
             Card(padding = 0.dp) {

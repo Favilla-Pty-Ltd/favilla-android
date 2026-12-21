@@ -33,6 +33,8 @@ class FoundKey(val found: BleLink.Companion.Found?, val name: String, val rssi: 
 }
 
 class AppModel(private val ctx: Context) {
+    /** For the pieces that run beside the model (the browser link). */
+    val appContext: Context get() = ctx.applicationContext ?: ctx
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     val demo: String? get() = Demo.mode
 
@@ -88,6 +90,35 @@ class AppModel(private val ctx: Context) {
     val folder = FolderStore(ctx)
     var folderShown by mutableStateOf(false)
 
+    // The browser link (firmware issue #136, 21 Dec 2026): sign up, change a password or sign in on a computer
+    var linkShown by mutableStateOf(false)
+    var linkJob by mutableStateOf<BrowserLinkJob?>(null)
+    var linkRefused by mutableStateOf<String?>(null)
+    var browsersShown by mutableStateOf(false)
+
+    fun openLink() { error = null; notice = null; linkJob?.close(); linkJob = null; linkRefused = null; browsersShown = false; linkShown = true }
+    fun closeLink() {
+        val ran = linkJob != null
+        linkJob?.close(); linkJob = null; linkRefused = null; linkShown = false
+        if (ran && demo == null && paired) refresh()          // a login may have been made or changed on the KEY
+    }
+    fun linkAgain() { linkJob?.close(); linkJob = null; linkRefused = null }
+
+    /** A code the camera read on the browser link's scanner. Nothing is asked of the KEY for a QR that is refused. */
+    fun linkScanned(text: String?) {
+        if (text == null) { linkRefused = BrowserLinkJob.words("not a link QR"); return }
+        val f = try { io.favillakey.protocol.BrowserLink.readQr(text.trim(), System.currentTimeMillis() / 1000) } catch (e: io.favillakey.protocol.BrowserLink.Refused) {
+            KeyClient.log("browser link: a QR was refused (${e.why})")
+            linkRefused = BrowserLinkJob.words(e.why); return
+        }
+        if (!paired) { linkRefused = "This phone is not paired with your KEY yet. Pair it first, then make a new QR in the browser."; return }
+        val j = try { BrowserLinkJob(ctx, scope, f, io.favillakey.protocol.BrowserLink.trust(f, BrowserStore.browsers)) } catch (e: Exception) {
+            linkRefused = BrowserLinkJob.words("error"); return
+        }
+        linkJob = j
+        withBluetooth { j.start() }
+    }
+
     // The vault backup (firmware issue #131, 19 Dec 2026): VAULT mode only
     var backupShown by mutableStateOf(false)
     var vaultInfo by mutableStateOf<AppChannel.VaultInfo?>(null)
@@ -103,6 +134,7 @@ class AppModel(private val ctx: Context) {
 
     init {
         Store.init(ctx)
+        BrowserStore.load(ctx)
         route = Store.nostrRoute; wifiHost = Store.wifiHost
         if (demo != null) Demo.apply(this) else { paired = Store.isPaired; life = Store.lastLife }
     }
@@ -561,7 +593,7 @@ class AppModel(private val ctx: Context) {
         if (s != Screen.Pair) stopSearch()
         switchTo = 0
         screen = s
-        if (s != Screen.Vault) backupShown = false
+        if (s != Screen.Vault) { backupShown = false; if (linkShown) closeLink(); browsersShown = false }
         if (s == Screen.Vault && !loaded && paired && demo == null) refresh()
         else if (s == Screen.Vault) vaultCheck()
     }
