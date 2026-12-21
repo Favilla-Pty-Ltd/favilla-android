@@ -167,7 +167,7 @@ fun VaultScreen(m: AppModel) {
             if (shown.isNotEmpty()) Card(padding = 0.dp) {
                 for ((i, r) in shown.withIndex()) {
                     if (i > 0) Hairline()
-                    AccountRow(r) { m.error = null; m.notice = null; m.open = r }
+                    AccountRow(r) { m.error = null; m.notice = null; m.changing = false; m.open = r }
                 }
             } else if (m.loaded) Text(if (m.filter == 0) "No logins on your KEY yet. Add one with the plus." else "None.", style = Brand.body, color = c.grey)
 
@@ -176,7 +176,7 @@ fun VaultScreen(m: AppModel) {
                 Card(padding = 0.dp) {
                     for ((i, r) in page.passkeyOnly.withIndex()) {
                         if (i > 0) Hairline()
-                        AccountRow(r) { m.error = null; m.notice = null; m.open = r }
+                        AccountRow(r) { m.error = null; m.notice = null; m.changing = false; m.open = r }
                     }
                 }
             }
@@ -352,7 +352,7 @@ fun AccountPage(m: AppModel, r: Accounts.Row) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
         Row(Modifier.padding(vertical = 14.dp)) {
             Text("Close", style = Brand.font(15, FontWeight.SemiBold), color = c.brass,
-                modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50)).clickable { m.open = null }.padding(horizontal = 18.dp, vertical = 12.dp))
+                modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50)).clickable { m.changing = false; m.open = null }.padding(horizontal = 18.dp, vertical = 12.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             SiteTile(r.site, 66.dp)
@@ -363,29 +363,26 @@ fun AccountPage(m: AppModel, r: Accounts.Row) {
             }
         }
         Spacer(Modifier.height(18.dp))
+        if (e != null && m.changing) { ChangePassword(m, e); return@Column }
         if (e != null && editing) {
             var site by remember(r.site, r.user) { mutableStateOf(e.site) }
             var user by remember(r.site, r.user) { mutableStateOf(e.user) }
-            var pass by remember(r.site, r.user) { mutableStateOf("") }
             var note by remember(r.site, r.user) { mutableStateOf("") }
-            if (m.made.isNotEmpty() && pass != m.made) { pass = m.made }
             SectionLabel("Edit", color = c.grey, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
             Card {
                 Field("Site", site, { site = it }, hint = "example.com")
                 Spacer(Modifier.height(14.dp))
                 Field("Username", user, { user = it }, hint = "you@example.com")
                 Spacer(Modifier.height(14.dp))
-                Field("Password", pass, { pass = it; m.made = "" }, hint = "Leave blank to keep the current one", password = true)
-                Spacer(Modifier.height(14.dp))
                 Field("Note", note, { note = it }, hint = "Leave blank to keep the current one")
-                Spacer(Modifier.height(12.dp))
-                BrandButton("MAKE A NEW PASSWORD ON THE KEY", filled = false, enabled = !m.busy) { m.makePassword() }
             }
+            // One way to change a password (firmware issue #133): its own page, which keeps the old one until the new one works.
+            Text("To change this login's password, cancel this and choose Change password.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 12.dp))
             m.loading?.let { Text(it, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 14.dp)) }
             m.asking?.let { Spacer(Modifier.height(14.dp)); AskingCard(it) }
             Messages(m, Modifier.padding(top = 14.dp))
             Spacer(Modifier.height(14.dp))
-            BrandButton("SAVE THE CHANGE ON THE KEY", enabled = !m.busy && site.isNotBlank()) { m.editLogin(e, site, user, pass, note) }
+            BrandButton("SAVE THE CHANGE ON THE KEY", enabled = !m.busy && site.isNotBlank()) { m.editLogin(e, site, user, note) }
             Spacer(Modifier.height(10.dp))
             BrandButton("CANCEL", filled = false, enabled = !m.busy) { editing = false; m.made = "" }
             Spacer(Modifier.height(32.dp))
@@ -446,10 +443,22 @@ fun AccountPage(m: AppModel, r: Accounts.Row) {
                 Text("One login covers all of these. Adding or removing a website holds ENTER on the KEY.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp))
             }
         }
+        val old = e?.let { m.oldCopy(it) }
+        if (old != null) {
+            // The KEY kept the old password on a change: one tap to say the new one works.
+            SectionLabel("Old password kept", modifier = Modifier.padding(top = 22.dp, bottom = 10.dp))
+            Card {
+                Text("You changed this password on the KEY. It kept the old one until you're sure the site took the new one.", style = Brand.body, color = c.ink)
+                Spacer(Modifier.height(12.dp))
+                BrandButton("NEW ONE WORKS", filled = false, enabled = !m.busy) { m.newOneWorks(old) }
+            }
+        }
         if (e != null) {
             SectionLabel("On the KEY", color = c.grey, modifier = Modifier.padding(top = 22.dp, bottom = 10.dp))
             Card(padding = 0.dp) {
-                ListRow("Edit this login", "Change the site, username, password or note") { editing = true; m.made = "" }
+                ListRow("Change password", "Type or paste a new one, or let the KEY make it") { m.error = null; m.notice = null; m.made = ""; m.changing = true }
+                Hairline()
+                ListRow("Edit this login", "Change the site, username or note") { editing = true; m.made = "" }
                 Hairline()
                 ListRow("Show this login on the KEY", "The KEY's screen shows the password") { m.showOnKey(e) }
                 if (h?.hasCode == true) { Hairline(); ListRow("Copy the one-time code", "Cleared from the clipboard in 2 minutes") { m.copyCode(e) } }
@@ -462,6 +471,66 @@ fun AccountPage(m: AppModel, r: Accounts.Row) {
         }
         Spacer(Modifier.height(32.dp))
     }
+}
+
+/** Under a password box: PASTE (from the phone's clipboard) and Show or Hide. */
+@Composable
+fun PasswordTools(m: AppModel, reveal: Boolean, pasted: Boolean, onReveal: () -> Unit, onPaste: (String) -> Unit) {
+    val c = Brand.c
+    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("PASTE", style = Brand.font(14, FontWeight.SemiBold, 1.5), color = c.onBrass,
+            modifier = Modifier.clip(RoundedCornerShape(50)).background(c.brassFill).clickable(enabled = !m.busy) {
+                val t = m.clipboardText()
+                if (t == null) { m.error = "Nothing to paste: the phone's clipboard has no text." } else { m.error = null; onPaste(t) }
+            }.padding(horizontal = 18.dp, vertical = 11.dp))
+        Text(if (reveal) "Hide" else "Show", style = Brand.font(14, FontWeight.SemiBold), color = c.brass,
+            modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50)).clickable(onClick = onReveal).padding(horizontal = 16.dp, vertical = 10.dp))
+    }
+    if (pasted) Text("Pasted. Once the KEY has saved it, it is cleared from this phone's clipboard.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 8.dp))
+}
+
+/** A login's page > Change password (firmware issue #133): one box, the old password kept until the new one works. */
+@Composable
+fun ColumnScope.ChangePassword(m: AppModel, e: AppChannel.ListEntry) {
+    val c = Brand.c
+    var pass by remember(e.site, e.user) { mutableStateOf("") }
+    var pasted by remember(e.site, e.user) { mutableStateOf(false) }
+    var reveal by remember(e.site, e.user) { mutableStateOf(false) }
+    var keepOld by remember(e.site, e.user) { mutableStateOf(true) }
+    if (m.made.isNotEmpty() && pass != m.made) { pass = m.made; pasted = false; reveal = true }
+    val bytes = pass.toByteArray().size
+    SectionLabel("Change password", color = c.grey, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
+    Card {
+        Field("New password", pass, { pass = it; m.made = ""; pasted = false }, hint = "Type or paste the new password", password = true, reveal = reveal)
+        PasswordTools(m, reveal, pasted, { reveal = !reveal }) { t -> pass = t; m.made = ""; pasted = true }
+        Spacer(Modifier.height(12.dp))
+        BrandButton("MAKE A NEW ONE ON THE KEY", filled = false, enabled = !m.busy) { m.makePassword() }
+    }
+    Spacer(Modifier.height(12.dp))
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.card).clickable(enabled = !m.busy) { keepOld = !keepOld }.padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)).background(if (keepOld) c.brassFill else c.bg).border(1.5.dp, if (keepOld) c.brassFill else c.line, RoundedCornerShape(7.dp)), contentAlignment = Alignment.Center) {
+            if (keepOld) Icon(Glyph.Check, c.onBrass, 16.dp)
+        }
+        Column(Modifier.weight(1f)) {
+            Text("Keep the old password until the new one works", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+            Text("The KEY holds it as a spare copy. Tap NEW ONE WORKS on this login's page once the site has taken the new one.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 2.dp))
+        }
+    }
+    Text("$bytes of 128 bytes the KEY holds for a password", style = Brand.small, color = if (bytes > 128) c.danger else c.faint, modifier = Modifier.padding(top = 10.dp))
+    m.loading?.let { Text(it, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 14.dp)) }
+    m.asking?.let { Spacer(Modifier.height(14.dp)); AskingCard(it) }
+    Messages(m, Modifier.padding(top = 14.dp))
+    Spacer(Modifier.height(14.dp))
+    BrandButton("CHANGE ON THE KEY", enabled = !m.busy && pass.isNotEmpty() && bytes <= 128) { m.changePassword(e, pass, keepOld, pasted) }
+    Spacer(Modifier.height(10.dp))
+    BrandButton("CANCEL", filled = false, enabled = !m.busy) { m.changing = false; m.made = "" }
+    Text(
+        "The KEY shows CHANGE ENTRY with this site and username, and saves the new password only when you hold ENTER there. BACK cancels and nothing changes. The password goes to the KEY over the app's locked channel and is not kept on this phone.",
+        style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 14.dp, bottom = 32.dp),
+    )
 }
 
 @Composable
@@ -481,7 +550,9 @@ fun AddPage(m: AppModel) {
     var site by remember { mutableStateOf("") }
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
-    if (m.made.isNotEmpty() && pass != m.made) { pass = m.made }
+    var pasted by remember { mutableStateOf(false) }
+    var reveal by remember { mutableStateOf(false) }
+    if (m.made.isNotEmpty() && pass != m.made) { pass = m.made; pasted = false; reveal = true }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
         Row(Modifier.padding(vertical = 14.dp)) {
             Text("Close", style = Brand.font(15, FontWeight.SemiBold), color = c.brass,
@@ -494,7 +565,8 @@ fun AddPage(m: AppModel) {
             Spacer(Modifier.height(14.dp))
             Field("Username", user, { user = it }, hint = "you@example.com")
             Spacer(Modifier.height(14.dp))
-            Field("Password", pass, { pass = it; m.made = "" }, hint = "Type one, or let the KEY make it", password = true)
+            Field("Password", pass, { pass = it; m.made = ""; pasted = false }, hint = "Type or paste one, or let the KEY make it", password = true, reveal = reveal)
+            PasswordTools(m, reveal, pasted, { reveal = !reveal }) { t -> pass = t; m.made = ""; pasted = true }
             Spacer(Modifier.height(12.dp))
             BrandButton("MAKE ONE ON THE KEY", filled = false, enabled = !m.busy) { m.makePassword() }
         }
@@ -502,7 +574,7 @@ fun AddPage(m: AppModel) {
         m.asking?.let { Spacer(Modifier.height(14.dp)); AskingCard(it) }
         Messages(m, Modifier.padding(top = 14.dp))
         Spacer(Modifier.height(16.dp))
-        BrandButton("SAVE ON THE KEY", enabled = !m.busy && site.isNotBlank() && pass.isNotEmpty()) { m.save(site, user, pass) }
+        BrandButton("SAVE ON THE KEY", enabled = !m.busy && site.isNotBlank() && pass.isNotEmpty()) { m.save(site, user, pass, pasted) }
         Spacer(Modifier.height(24.dp))
         SectionLabel("Or bring passwords in", color = c.grey)
         Spacer(Modifier.height(10.dp))

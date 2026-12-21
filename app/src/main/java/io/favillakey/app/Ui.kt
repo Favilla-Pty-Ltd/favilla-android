@@ -130,7 +130,7 @@ fun StepRow(text: String, state: StepState) {
 
 /** A text box in the house style, with its label above. */
 @Composable
-fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, hint: String = "", password: Boolean = false) {
+fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, hint: String = "", password: Boolean = false, reveal: Boolean = false) {
     val c = Brand.c
     Column(modifier) {
         SectionLabel(label, color = c.grey)
@@ -140,7 +140,7 @@ fun Field(label: String, value: String, onChange: (String) -> Unit, modifier: Mo
             BasicTextField(
                 value, onChange, singleLine = true, textStyle = Brand.body.copy(color = c.ink), cursorBrush = SolidColor(c.brass),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = if (password) KeyboardType.Password else KeyboardType.Uri),
-                visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+                visualTransformation = if (password && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
             )
         }

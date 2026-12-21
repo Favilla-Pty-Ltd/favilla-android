@@ -350,21 +350,79 @@ class AppModel(private val ctx: Context) {
         made = ch.genPw()
     }
 
-    fun save(site: String, user: String, pass: String) {
+    /** `pasted`: the password came in by the PASTE button, so the clipboard is cleared once the KEY has it. */
+    fun save(site: String, user: String, pass: String, pasted: Boolean = false) {
         val body = try { AppChannel.pwSaveBody(null, site.trim(), user.trim(), pass) } catch (e: AppChannel.PwFieldProblem) { error = e.text; return }
         run("Asking the KEY") { ch, hello ->
             vaultOnly(hello)
             onKey(ch, "Hold ENTER on the KEY to save ${site.trim()}", AppChannel.C_PW_SAVE, body, AppChannel::pwStatusText)
             adding = false; made = ""
-            notice = "Saved on your KEY."
+            notice = "Saved on your KEY." + (if (pasted && clearClipboardIf(pass)) " The pasted password has been cleared from this phone's clipboard." else "")
             readList(ch)
         }
     }
 
-    /** Edit an existing login (PW_SAVE carrying the id). */
-    fun editLogin(e: AppChannel.ListEntry, site: String, user: String, pass: String, note: String) {
+    // ---- a password the owner brings (firmware issue #133, 21 Dec 2026)
+
+    /** A login's page is showing Change password. */
+    var changing by mutableStateOf(false)
+
+    /** The text on the clipboard, for the PASTE button (the phone may say that Favilla pasted). */
+    fun clipboardText(): String? = try {
+        ctx.getSystemService(ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim('\n', '\r')?.takeIf { it.isNotEmpty() }
+    } catch (e: Exception) { null }
+
+    /** After a save: clear the clipboard if it still holds the pasted text. true if cleared. */
+    private fun clearClipboardIf(text: String): Boolean {
+        if (clipboardText() != text) return false
+        return try { ctx.getSystemService(ClipboardManager::class.java)?.clearPrimaryClip(); true } catch (e: Exception) { false }
+    }
+
+    /** Change a login's password to one typed, pasted or made (PW_SAVE carrying the id). With `keepOld` the KEY
+     *  keeps the old password as an "(old)" copy (flag 0x01) until the owner says the new one works. */
+    fun changePassword(e: AppChannel.ListEntry, pass: String, keepOld: Boolean, pasted: Boolean) {
         val id = e.id ?: run { error = "This entry has no id: the KEY needs newer firmware."; return }
-        val body = try { AppChannel.pwSaveBody(id, site.trim(), user.trim(), pass, note) } catch (ex: AppChannel.PwFieldProblem) { error = ex.text; return }
+        fun body(flags: Int?) = AppChannel.pwSaveBody(id, e.site, e.user, pass, "", flags)
+        try { body(null) } catch (ex: AppChannel.PwFieldProblem) { error = ex.text; return }
+        if (pass.isEmpty()) { error = "Type or paste the new password first."; return }
+        run("Asking the KEY") { ch, hello ->
+            vaultOnly(hello)
+            var second = false
+            try {
+                onKey(ch, "The KEY shows CHANGE ENTRY for ${e.site}. Hold ENTER there to save the new password.", AppChannel.C_PW_SAVE, body(if (keepOld) 0x01 else null), AppChannel::pwStatusText)
+            } catch (x: PwFailed) {
+                // 0x17: the KEY already holds an old copy for this login (an earlier change not yet confirmed).
+                if (!keepOld || x.reason != 0x17) throw x
+                second = true
+                onKey(ch, "The KEY is already keeping an old copy for this login. Hold ENTER again to save this one without a second copy.", AppChannel.C_PW_SAVE, body(null), AppChannel::pwStatusText)
+            }
+            changing = false; made = ""
+            var n = "The KEY has the new password for ${e.site}."
+            if (keepOld) n += if (second) " The old copy it was already keeping is still there until you tap NEW ONE WORKS." else " It is keeping the old one until you tap NEW ONE WORKS on this page."
+            if (pasted && clearClipboardIf(pass)) n += " The pasted password has been cleared from this phone's clipboard."
+            notice = n
+            readList(ch)
+        }
+    }
+
+    /** The old copy the KEY kept for this login on a change ("<site> (old)", same username), if any. */
+    fun oldCopy(e: AppChannel.ListEntry): AppChannel.ListEntry? =
+        entries.firstOrNull { Accounts.isOld(it) && it.site.removeSuffix(Accounts.OLD_SUFFIX) == e.site && it.user == e.user && it.id != null }
+
+    /** The site took the new password: the old copy goes (PW_DELETE, a held ENTER). */
+    fun newOneWorks(old: AppChannel.ListEntry) = run("Asking the KEY") { ch, hello ->
+        vaultOnly(hello)
+        val body = AppChannel.pwDeleteBody(listOf(old.id ?: throw KeyFailure("This entry has no id."))) ?: throw KeyFailure("This entry can't be deleted from here.")
+        onKey(ch, "The KEY shows DELETE ENTRY for ${old.site}. Hold ENTER there to let the old password go.", AppChannel.C_PW_DELETE, body, AppChannel::pwStatusText)
+        notice = "The old password is gone from your KEY."
+        readList(ch)
+    }
+
+    /** Edit an existing login's site, username or note (PW_SAVE carrying the id). Never its password
+     *  (firmware issue #133): Change password does that, keeping the old one. */
+    fun editLogin(e: AppChannel.ListEntry, site: String, user: String, note: String) {
+        val id = e.id ?: run { error = "This entry has no id: the KEY needs newer firmware."; return }
+        val body = try { AppChannel.pwSaveBody(id, site.trim(), user.trim(), "", note) } catch (ex: AppChannel.PwFieldProblem) { error = ex.text; return }
         run("Asking the KEY") { ch, hello ->
             vaultOnly(hello)
             onKey(ch, "Hold ENTER on the KEY to save the change to ${site.trim()}", AppChannel.C_PW_SAVE, body, AppChannel::pwStatusText)
@@ -593,6 +651,7 @@ class AppModel(private val ctx: Context) {
         if (s != Screen.Pair) stopSearch()
         switchTo = 0
         screen = s
+        changing = false
         if (s != Screen.Vault) { backupShown = false; if (linkShown) closeLink(); browsersShown = false }
         if (s == Screen.Vault && !loaded && paired && demo == null) refresh()
         else if (s == Screen.Vault) vaultCheck()
