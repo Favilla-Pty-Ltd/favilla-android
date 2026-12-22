@@ -107,6 +107,17 @@ fun BrowserLinkRun(m: AppModel, job: BrowserLinkJob) {
         is BrowserLinkJob.Phase.Waiting -> if (job.answered == 0 && phase.note.isEmpty()) "Waiting for the page" else "Waiting for the next page"
         is BrowserLinkJob.Phase.Ended -> "Finished"
     }.let { h -> if (job.paged && phase is BrowserLinkJob.Phase.OnKey) BrowserLinkPages.asks(job.asking) else h }
+    // Finished or stopped: the page goes by itself, after long enough to read the line. If it was opened
+    // from the phone's camera the app also steps back, so the owner is where they came from.
+    val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+    androidx.compose.runtime.LaunchedEffect(job.autoClose) {
+        if (job.autoClose && m.demo == null) {
+            kotlinx.coroutines.delay(2500)
+            val outside = m.linkOutside
+            m.closeLink()
+            if (outside) activity?.moveTaskToBack(true)
+        }
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         CloseRow("Close") { m.closeLink() }
         if (m.linkKept) Card {
@@ -168,6 +179,7 @@ fun BrowserLinkRun(m: AppModel, job: BrowserLinkJob) {
                     is BrowserLinkJob.Phase.OnKey -> AskingCard(phase.ask + " The browser is waiting.")
                     is BrowserLinkJob.Phase.Ended -> {
                         Text(phase.why, style = Brand.body, color = c.ink)
+                        if (job.autoClose) Text("This page closes by itself.", style = Brand.small, color = c.grey)
                         BrandButton("DONE") { m.closeLink() }
                     }
                     else -> {

@@ -90,6 +90,9 @@ class BrowserLinkJob(private val ctx: Context, private val scope: CoroutineScope
     private val pages: BrowserLink.Pages? = if (fields.op == BrowserLink.OP_PAGES) BrowserLink.Pages(fields) else null
     val paged: Boolean get() = pages != null
     /** Op 4: what the page being answered asked for ("user", "login", ...), and how many pages were answered. */
+    /** It ended well, or the owner stopped it: the page closes by itself after a moment (the owner, 22 Dec
+     *  2026). A failure, or the five minutes running out, stays until it is read. */
+    var autoClose by mutableStateOf(false)
     var asking by mutableStateOf<String?>(null)
     var answered by mutableStateOf(0)
     private val asks = Channel<BrowserLink.Ask>(Channel.UNLIMITED)
@@ -143,7 +146,7 @@ class BrowserLinkJob(private val ctx: Context, private val scope: CoroutineScope
         synchronized(seen) { if (!seen.add(ev.id)) return }
         if (pages != null) { pageStep(synchronized(pages) { pages.feed(ev, now()) } ?: return); return }
         val n = synchronized(session) { session.done(ev, now()) } ?: return     // anything but this browser's done is ignored without a word
-        scope.launch { phase = Phase.Filled(n); stopListening() }
+        scope.launch { phase = Phase.Filled(n); if (n > 0) autoClose = true; stopListening() }
     }
     private fun stopListening() {
         synchronized(sockets) { for (s in sockets) s.cancel(); sockets.clear() }
@@ -195,7 +198,7 @@ class BrowserLinkJob(private val ctx: Context, private val scope: CoroutineScope
                     if (step.filled == 0) "The browser got the answer but found no box to fill on the page."
                     else "The browser filled ${step.filled} box${if (step.filled == 1) "" else "es"} on the page.")
             }
-            is BrowserLink.Pages.Step.End -> scope.launch { if (!closed) { phase = Phase.Ended("The browser has finished. Nothing is kept on this phone or in the browser."); close() } }
+            is BrowserLink.Pages.Step.End -> scope.launch { if (!closed) { phase = Phase.Ended("The browser has finished. Nothing is kept on this phone or in the browser."); autoClose = true; close() } }
         }
     }
 
@@ -203,6 +206,7 @@ class BrowserLinkJob(private val ctx: Context, private val scope: CoroutineScope
     fun stop() {
         if (pages == null || closed) return
         phase = Phase.Ended("Stopped. The browser was told, and nothing more will be sent.")
+        autoClose = true
         scope.launch { sendEnd(); close() }
     }
 

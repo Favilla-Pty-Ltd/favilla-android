@@ -104,12 +104,15 @@ class AppModel(private val ctx: Context) {
 
     /** A page-by-page session is told it is over (`end`) when its page is left; the others just close. */
     private fun endJob() { linkJob?.let { if (it.paged) it.stop() else it.close() }; linkJob = null }
-    fun openLink() { error = null; notice = null; endJob(); linkRefused = null; browsersShown = false; linkShown = true }
+    /** The link page was opened from outside the app (the phone's camera): when it finishes, the app steps back
+     *  to where the owner came from. */
+    var linkOutside = false
+    fun openLink() { error = null; notice = null; endJob(); linkRefused = null; browsersShown = false; linkOutside = false; linkShown = true }
     /** A link came from outside while a run was going: the run is kept and the page says so. */
     var linkKept by mutableStateOf(false)
     fun closeLink() {
         val ran = linkJob != null
-        endJob(); linkRefused = null; linkShown = false; linkKept = false
+        endJob(); linkRefused = null; linkShown = false; linkKept = false; linkOutside = false
         // A login may have been made or changed on the KEY: read the list now in VAULT, else at its next opening.
         if (ran && demo == null && paired) { if (screen == Screen.Vault) refresh() else loaded = false }
     }
@@ -122,6 +125,7 @@ class AppModel(private val ctx: Context) {
         if (linkJob != null) { linkKept = true; return }
         KeyClient.log("browser link: a link from outside the app")
         error = null; notice = null; linkRefused = null; browsersShown = false; linkKept = false
+        linkOutside = !linkShown         // a link page the owner opened in the app stays the app's
         linkShown = true
         linkScanned(text)
     }
