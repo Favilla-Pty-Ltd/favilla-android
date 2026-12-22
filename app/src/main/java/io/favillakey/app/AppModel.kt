@@ -102,12 +102,14 @@ class AppModel(private val ctx: Context) {
     var linkRefused by mutableStateOf<String?>(null)
     var browsersShown by mutableStateOf(false)
 
-    fun openLink() { error = null; notice = null; linkJob?.close(); linkJob = null; linkRefused = null; browsersShown = false; linkShown = true }
+    /** A page-by-page session is told it is over (`end`) when its page is left; the others just close. */
+    private fun endJob() { linkJob?.let { if (it.paged) it.stop() else it.close() }; linkJob = null }
+    fun openLink() { error = null; notice = null; endJob(); linkRefused = null; browsersShown = false; linkShown = true }
     /** A link came from outside while a run was going: the run is kept and the page says so. */
     var linkKept by mutableStateOf(false)
     fun closeLink() {
         val ran = linkJob != null
-        linkJob?.close(); linkJob = null; linkRefused = null; linkShown = false; linkKept = false
+        endJob(); linkRefused = null; linkShown = false; linkKept = false
         // A login may have been made or changed on the KEY: read the list now in VAULT, else at its next opening.
         if (ran && demo == null && paired) { if (screen == Screen.Vault) refresh() else loaded = false }
     }
@@ -123,7 +125,7 @@ class AppModel(private val ctx: Context) {
         linkShown = true
         linkScanned(text)
     }
-    fun linkAgain() { linkJob?.close(); linkJob = null; linkRefused = null }
+    fun linkAgain() { endJob(); linkRefused = null }
 
     /** A code the camera read on the browser link's scanner. Nothing is asked of the KEY for a QR that is refused. */
     fun linkScanned(text: String?) {

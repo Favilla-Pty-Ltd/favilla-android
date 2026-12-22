@@ -81,7 +81,7 @@ class BrowserLinkTest {
         fun swap(a: String, b: String) = uri.replace(a, b).also { assertTrue(it != uri) }
         assertNotNull(refusal("https://example.com/?v=1", now))
         assertNotNull(refusal(swap("v=1&", "v=2&"), now))
-        assertNotNull(refusal(swap("&o=1", "&o=4"), now))
+        assertEquals("bad field", refusal(swap("&o=1", "&o=5"), now))             // op 4 is page by page since issue #145
         assertNotNull(refusal(swap("&t=1798000000", "&t=179800000"), now))
         assertNotNull(refusal(swap("&r=nos.lol,relay.damus.io", "&r=wss://nos.lol"), now))
         assertNotNull(refusal(swap("&r=nos.lol,relay.damus.io", "&r=NOS.lol"), now))
@@ -182,5 +182,102 @@ class BrowserLinkTest {
         val back = BrowserLink.browsers(BrowserLink.browsersText(listOf(mine, other)))
         assertEquals(2, back.size); assertEquals(mine.key, back[0].key); assertEquals("Firefox on Linux", back[1].name); assertEquals(1797000000L, back[1].pairedAt)
         assertEquals(0, BrowserLink.browsers("").size); assertEquals(0, BrowserLink.browsers("zz\t1\tx").size)
+    }
+
+    // ---- Page by page (op 4, firmware issue #145): browser_link_pages_vectors.json is the firmware's
+    // extension/link_pages_vectors.json, ten steps in order. Never change it to fit the code.
+
+    private val P: Map<String, Any?> by lazy { MiniJson.obj(javaClass.getResource("/browser_link_pages_vectors.json")!!.readText())!! }
+    @Suppress("UNCHECKED_CAST") private fun steps() = P["steps"] as List<Map<String, Any?>>
+    @Suppress("UNCHECKED_CAST") private fun pk(who: String) = ((P["keys"] as Map<String, String>)[who]!!).unhex()
+    @Suppress("UNCHECKED_CAST") private fun pagesQr(): BrowserLink.Fields { val q = P["qr"] as Map<String, Any?>; return BrowserLink.readQr(q["uri"] as String, num(q["now"])) }
+    private fun stepEvent(s: Map<String, Any?>): LinkEvent = LinkEvent.fromMap(@Suppress("UNCHECKED_CAST") (s["event"] as Map<String, Any?>))!!
+    private fun nonce(s: Map<String, Any?>) = (s["nonce"] as String).unhex()
+    private fun at(s: Map<String, Any?>) = num(s["created_at"])
+    /** A message from the browser's session key to the phone, for the rules the kept steps do not reach. */
+    private fun fromBrowser(body: String, t: Long, secret: ByteArray = pk("session")): LinkEvent = BrowserLink.seal(secret, SchnorrEC.xonly(pk("phone"))!!, body, t)!!
+
+    @Test fun pagesTheKeptStepsInOrder() {
+        val f = pagesQr()
+        assertEquals(BrowserLink.OP_PAGES, f.op); assertEquals("shop.example", f.site); assertEquals("", f.user)
+        val s = BrowserLink.Pages(f, pk("phone"))
+        assertEquals(P["code"], s.code)
+        val st = steps()
+        assertEquals(10, st.size)
+        // every kept step opens to its plaintext with the key it is for
+        for (x in st) assertEquals(MiniJson.obj(x["plaintext"] as String), BrowserLink.open(if (x["from"] == "phone") pk("session") else pk("phone"), stepEvent(x))!!.body)
+        fun same(ev: LinkEvent?, x: Map<String, Any?>) { assertNotNull(ev); assertEquals(x["content"], ev!!.content); assertEquals(x["event_id"], ev.id) }
+        same(s.hello("iPhone", at(st[0]), nonce(st[0])), st[0])
+        // page one: the username, and only the username
+        val a1 = (s.feed(stepEvent(st[1]), at(st[1])) as BrowserLink.Pages.Step.Asked).ask
+        assertEquals(1, a1.i); assertEquals("user", a1.what); assertNull(a1.user)
+        assertNull(s.feed(stepEvent(st[1]), at(st[1])))                                   // the same ask again is not taken
+        same(s.got(1, BrowserLink.gotBody(1, "user", user = "me@example.com")!!, at(st[2]), nonce(st[2])), st[2])
+        assertNull(s.got(1, BrowserLink.gotBody(1, "user", user = "me@example.com")!!, at(st[2])))   // an ask is answered once
+        val d1 = s.feed(stepEvent(st[3]), at(st[3])) as BrowserLink.Pages.Step.Done
+        assertEquals(1, d1.i); assertEquals(1, d1.filled)
+        assertNull(s.feed(stepEvent(st[3]), at(st[3])))
+        // page two: the password, for the username the page shows
+        val a2 = (s.feed(stepEvent(st[4]), at(st[4])) as BrowserLink.Pages.Step.Asked).ask
+        assertEquals(2, a2.i); assertEquals("login", a2.what); assertEquals("me@example.com", a2.user)
+        same(s.got(2, BrowserLink.gotBody(2, "login", password = "Corr3ct-Horse!battery")!!, at(st[5]), nonce(st[5])), st[5])
+        assertEquals(2, (s.feed(stepEvent(st[6]), at(st[6])) as BrowserLink.Pages.Step.Done).i)
+        // page three: a code the KEY does not have; the session stays open
+        val a3 = (s.feed(stepEvent(st[7]), at(st[7])) as BrowserLink.Pages.Step.Asked).ask
+        assertEquals("code", a3.what)
+        same(s.got(3, BrowserLink.gotFailed(3, "no-login"), at(st[8]), nonce(st[8])), st[8])
+        assertTrue(!s.over)
+        assertTrue(s.feed(stepEvent(st[9]), at(st[9])) is BrowserLink.Pages.Step.End)
+        assertTrue(s.over)
+        assertNull(s.feed(fromBrowser("{\"t\":\"ask\",\"i\":4,\"w\":\"user\"}", f.t + 50), f.t + 50))   // nothing after end
+        assertNull(s.end(f.t + 51))
+    }
+
+    @Test fun pagesTakesEachAskOnceInOrderOneAtATime() {
+        val f = pagesQr(); val t = f.t
+        fun ask(i: Int, w: String = "user", extra: String = "") = fromBrowser("{\"t\":\"ask\",\"i\":$i,\"w\":\"$w\"$extra}", t + 10)
+        var s = BrowserLink.Pages(f, pk("phone"))
+        assertNull(s.feed(ask(2), t + 10))                                               // out of order
+        assertNull(s.feed(ask(0), t + 10))
+        assertNull(s.feed(ask(1, "other"), t + 10))                                      // not a thing a page asks
+        assertNull(s.feed(ask(1, "new"), t + 10))                                        // a new login needs a username
+        assertNull(s.feed(ask(1, "login", ",\"u\":\"" + "x".repeat(101) + "\""), t + 10))
+        assertNull(s.feed(fromBrowser("{\"t\":\"ask\",\"i\":1,\"w\":\"user\"}", t + 10, secret = "08".padStart(64, '0').unhex()), t + 10))   // another key
+        assertNotNull(s.feed(ask(1, "new", ",\"u\":\"me@example.com\""), t + 10))
+        assertNull(s.feed(ask(2), t + 11))                                               // one at a time: ask 1 is still open
+        assertNull(s.got(2, BrowserLink.gotFailed(2, "timeout"), t + 12))                // only the open ask is answered
+        assertNotNull(s.got(1, BrowserLink.gotFailed(1, "timeout"), t + 12))
+        assertNull(s.feed(fromBrowser("{\"t\":\"done\",\"i\":2,\"filled\":1}", t + 13), t + 13))   // a done for an ask not answered
+        assertNotNull(s.feed(ask(2), t + 14))                                            // a refusal leaves the session open
+        // eight at most
+        s = BrowserLink.Pages(f, pk("phone"))
+        var n = 0
+        for (i in 1..12) if (s.feed(ask(i), t + 10) != null) { n++; assertNotNull(s.got(i, BrowserLink.gotFailed(i, "timeout"), t + 11)) }
+        assertEquals(BrowserLink.MAX_ASKS, n)
+        // nothing after five minutes; the phone's own end is said once
+        s = BrowserLink.Pages(f, pk("phone"))
+        assertNull(s.feed(ask(1), t + 301)); assertTrue(s.late(t + 301)); assertTrue(!s.late(t + 300))
+        val end = s.end(t + 20)!!
+        assertEquals("end", BrowserLink.open(pk("session"), end)!!.body["t"])
+        assertTrue(s.over); assertNull(s.feed(ask(1), t + 21)); assertNull(s.end(t + 22))
+    }
+
+    @Test fun aPageAnswerCarriesWhatItsPageAskedForAndNothingMore() {
+        assertEquals("{\"t\":\"got\",\"i\":1,\"ok\":true,\"u\":\"me@example.com\"}", BrowserLink.gotBody(1, "user", user = "me@example.com"))
+        assertNull(BrowserLink.gotBody(1, "user", user = "me@example.com", password = "secret"))      // never a password on a username page
+        assertNull(BrowserLink.gotBody(1, "user"))
+        assertEquals("{\"t\":\"got\",\"i\":2,\"ok\":true,\"p\":\"pw\",\"u\":\"me\"}", BrowserLink.gotBody(2, "login", user = "me", password = "pw"))
+        assertNull(BrowserLink.gotBody(2, "login", password = "x".repeat(201)))
+        assertNull(BrowserLink.gotBody(2, "login", password = "pw", current = "old"))
+        assertEquals("{\"t\":\"got\",\"i\":3,\"ok\":true,\"o\":\"492039\"}", BrowserLink.gotBody(3, "code", code = "492039"))
+        assertNull(BrowserLink.gotBody(3, "code", code = "12a456")); assertNull(BrowserLink.gotBody(3, "code", code = "12345")); assertNull(BrowserLink.gotBody(3, "code", code = "492039", password = "pw"))
+        assertEquals("{\"t\":\"got\",\"i\":4,\"ok\":true,\"p\":\"pw\"}", BrowserLink.gotBody(4, "new", password = "pw"))
+        assertNull(BrowserLink.gotBody(4, "new", password = "pw", user = "me"))
+        assertEquals("{\"t\":\"got\",\"i\":5,\"ok\":true,\"p\":\"new\",\"c\":\"old\",\"u\":\"me\"}", BrowserLink.gotBody(5, "change", user = "me", password = "new", current = "old"))
+        assertNull(BrowserLink.gotBody(5, "change", password = "new"))
+        assertEquals("{\"t\":\"got\",\"i\":6,\"ok\":false,\"why\":\"error\"}", BrowserLink.gotFailed(6, "something else"))
+        // op 4 can ask for a saved login, so its trust is op 3's: never the easy pairing page
+        assertEquals(BrowserLink.Trust.UNKNOWN, BrowserLink.trust(pagesQr(), emptyList()))
+        assertEquals(BrowserLink.Trust.KNOWN, BrowserLink.trust(pagesQr(), listOf(BrowserLink.Browser(pagesQr().b.hex(), "Chrome", 1))))
     }
 }

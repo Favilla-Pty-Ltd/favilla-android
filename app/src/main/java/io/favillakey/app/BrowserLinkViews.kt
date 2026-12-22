@@ -47,6 +47,8 @@ object BrowserLinkSample {
             "vault-link-pair" -> { m.linkShown = true; m.linkJob = job(1, BrowserLink.Trust.FIRST, BrowserLinkJob.Phase.Pairing) }
             "vault-link-warn" -> { m.linkShown = true; m.linkJob = job(3, BrowserLink.Trust.UNKNOWN, BrowserLinkJob.Phase.Pairing) }
             "vault-link-filled" -> { m.linkShown = true; m.linkJob = job(1, BrowserLink.Trust.KNOWN, BrowserLinkJob.Phase.Filled(2)) }
+            "vault-link-pages" -> { m.linkShown = true; m.linkJob = job(4, BrowserLink.Trust.KNOWN, BrowserLinkJob.Phase.OnKey("The page asks for your password. The KEY shows eessplatform.eess.gov.au. Press ENTER there.")).also { it.asking = "login"; it.answered = 1 } }
+            "vault-link-pages-wait" -> { m.linkShown = true; m.linkJob = job(4, BrowserLink.Trust.KNOWN, BrowserLinkJob.Phase.Waiting("The browser filled 1 box on the page.")).also { it.answered = 1 } }
             else -> { m.linkShown = true; m.linkJob = job(1, BrowserLink.Trust.KNOWN, BrowserLinkJob.Phase.OnKey("The KEY shows NEW ENTRY for eess.gov.au. Hold ENTER there to save it.")) }
         }
     }
@@ -92,7 +94,7 @@ fun BrowserLinkRun(m: AppModel, job: BrowserLinkJob) {
     val f = job.fields
     val browser = f.name.ifEmpty { "the browser" }
     val warning = phase is BrowserLinkJob.Phase.Pairing && job.trust != BrowserLink.Trust.FIRST
-    val what = when (job.op) { BrowserLink.OP_CHANGE -> "Changing the password on"; BrowserLink.OP_FILL -> "Signing in on"; else -> "New login on" }
+    val what = when (job.op) { BrowserLink.OP_CHANGE -> "Changing the password on"; BrowserLink.OP_FILL, BrowserLink.OP_PAGES -> "Signing in on"; else -> "New login on" }
     val headline = when (phase) {
         is BrowserLinkJob.Phase.Pairing -> if (warning) "Not a browser you have paired" else "Pair this browser?"
         is BrowserLinkJob.Phase.Connecting -> "Connecting to your KEY"
@@ -102,7 +104,9 @@ fun BrowserLinkRun(m: AppModel, job: BrowserLinkJob) {
         is BrowserLinkJob.Phase.Filled -> "Filled"
         is BrowserLinkJob.Phase.NotHeard -> "Sent"
         is BrowserLinkJob.Phase.Failed -> "Not done"
-    }
+        is BrowserLinkJob.Phase.Waiting -> if (job.answered == 0 && phase.note.isEmpty()) "Waiting for the page" else "Waiting for the next page"
+        is BrowserLinkJob.Phase.Ended -> "Finished"
+    }.let { h -> if (job.paged && phase is BrowserLinkJob.Phase.OnKey) BrowserLinkPages.asks(job.asking) else h }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         CloseRow("Close") { m.closeLink() }
         if (m.linkKept) Card {
@@ -130,7 +134,7 @@ fun BrowserLinkRun(m: AppModel, job: BrowserLinkJob) {
                 // A browser key this phone does not know, or a saved password asked for by a browser not paired yet:
                 // a warning, with the safe choice first and the way on behind typing the popup's code.
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.5.dp, c.danger, RoundedCornerShape(16.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (job.op == BrowserLink.OP_FILL) "It is asking for a saved password" else "This QR is not from a paired browser", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+                    Text(if (job.op == BrowserLink.OP_FILL) "It is asking for a saved password" else if (job.paged) "It can ask for a saved password" else "This QR is not from a paired browser", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
                     Text("A web page can draw a QR that looks like Favilla's, but it cannot sign one as a browser you have paired. If you did not just open this QR from the Favilla button in the toolbar of a browser you are setting up, stop.", style = Brand.body, color = c.ink)
                     val names = BrowserStore.browsers.joinToString(", ") { it.name }
                     Text("Paired on this phone: " + names.ifEmpty { "none yet" } + ".", style = Brand.small, color = c.grey)
@@ -158,6 +162,32 @@ fun BrowserLinkRun(m: AppModel, job: BrowserLinkJob) {
                 Text(phase.why, style = Brand.body, color = c.ink)
                 Text("The browser was told, if a relay could be reached. Nothing is kept on this phone.", style = Brand.small, color = c.grey)
                 BrandButton("SCAN A NEW QR") { m.linkAgain() }
+            } else if (job.paged) {
+                // Page by page (op 4): what is asked now, waiting for the next page in between, and Stop all the time.
+                when (phase) {
+                    is BrowserLinkJob.Phase.OnKey -> AskingCard(phase.ask + " The browser is waiting.")
+                    is BrowserLinkJob.Phase.Ended -> {
+                        Text(phase.why, style = Brand.body, color = c.ink)
+                        BrandButton("DONE") { m.closeLink() }
+                    }
+                    else -> {
+                        val note = (phase as? BrowserLinkJob.Phase.Waiting)?.note ?: ""
+                        Card {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Spinner(24.dp)
+                                Column {
+                                    Text(if (job.answered == 0 && note.isEmpty()) "Waiting for the browser to ask" else "Waiting for the next page", style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
+                                    if (note.isNotEmpty()) Text(note, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp))
+                                }
+                            }
+                        }
+                        Text("Go on in the browser. Each page asks your KEY again, one ENTER a page, so no password waits in the browser between pages.", style = Brand.small, color = c.grey)
+                    }
+                }
+                if (phase !is BrowserLinkJob.Phase.Ended) {
+                    Text("Keep Favilla open on this page until you are signed in. If you leave it, a page the browser asks for meanwhile can be missed: come back, press STOP and make a new QR. The session ends by itself five minutes after the QR was made.", style = Brand.small, color = c.grey)
+                    BrandButton("STOP", filled = false) { job.stop() }
+                }
             } else {
                 val cur = when (phase) {
                     is BrowserLinkJob.Phase.Connecting -> 1
@@ -253,5 +283,17 @@ fun BrowsersScreen(m: AppModel) {
             "A paired browser's QR codes are answered without the pairing question; the six digits and the KEY's ENTER are still asked every time. This phone keeps a browser's public key, its name and the date. It never keeps a site, a username or a password from a run. Forgetting a browser means its next QR is treated as unknown.",
             style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 16.dp, bottom = 28.dp),
         )
+    }
+}
+
+/** Page by page (op 4): what the page in front of the owner asks for, in the owner's words. */
+object BrowserLinkPages {
+    fun asks(what: String?): String = when (what) {
+        "user" -> "The page asks for your username"
+        "login" -> "The page asks for your password"
+        "code" -> "The page asks for a one-time code"
+        "new" -> "The page asks for a new password"
+        "change" -> "The page asks to change the password"
+        else -> "Check your KEY"
     }
 }

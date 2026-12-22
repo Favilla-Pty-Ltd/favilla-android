@@ -26,6 +26,8 @@ import io.favillakey.protocol.LinkEvent
 import io.favillakey.protocol.hex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -79,12 +81,24 @@ class BrowserLinkJob(private val ctx: Context, private val scope: CoroutineScope
         class Filled(val boxes: Int) : Phase()         // the browser said so
         object NotHeard : Phase()                      // sent, but the browser did not say it filled in time
         class Failed(val why: String) : Phase()        // it did not happen; the browser was told why if it could be
+        // Page by page (op 4, firmware issue #145):
+        class Waiting(val note: String) : Phase()      // nothing is asked now: waiting for the browser's next page. `note`: what came of the last one
+        class Ended(val why: String) : Phase()         // the session is over: the browser finished, the owner stopped it, or its five minutes ran out
     }
+
+    /** Op 4: the phone's side of the page-by-page session. null for ops 1 to 3. */
+    private val pages: BrowserLink.Pages? = if (fields.op == BrowserLink.OP_PAGES) BrowserLink.Pages(fields) else null
+    val paged: Boolean get() = pages != null
+    /** Op 4: what the page being answered asked for ("user", "login", ...), and how many pages were answered. */
+    var asking by mutableStateOf<String?>(null)
+    var answered by mutableStateOf(0)
+    private val asks = Channel<BrowserLink.Ask>(Channel.UNLIMITED)
+    private var loop: Job? = null
 
     var phase by mutableStateOf<Phase>(if (trust == BrowserLink.Trust.KNOWN) Phase.Connecting else Phase.Pairing)
     /** The hello reached a relay, so the browser's popup can show the code. null: not known yet. */
     var helloTook by mutableStateOf<Boolean?>(null)
-    val code: String = session.code
+    val code: String = pages?.code ?: session.code
     val op: Int get() = fields.op
     private val sockets = ArrayList<WebSocket>()
     private val seen = HashSet<String>()
@@ -99,17 +113,25 @@ class BrowserLinkJob(private val ctx: Context, private val scope: CoroutineScope
     }
 
     /** One line to every relay in the QR, asking for messages to this session's key: the browser's "done". */
-    private fun listen() {
-        val req = "[\"REQ\",\"bl\"," + session.filter() + "]"
-        for (r in fields.relayUrls) {
-            val ws = try {
-                client.newWebSocket(Request.Builder().url(r).build(), object : WebSocketListener() {
-                    override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(req) }
-                    override fun onMessage(webSocket: WebSocket, text: String) { frame(text) }
-                })
-            } catch (e: Exception) { null }
-            if (ws != null) synchronized(sockets) { sockets.add(ws) }
-        }
+    private fun listen() { for (r in fields.relayUrls) dial(r) }
+    private fun dial(r: String) {
+        if (closed) return
+        val req = "[\"REQ\",\"bl\"," + (pages?.filter() ?: session.filter()) + "]"
+        val ws = try {
+            client.newWebSocket(Request.Builder().url(r).build(), object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(req) }
+                override fun onMessage(webSocket: WebSocket, text: String) { frame(text) }
+                // A page-by-page session listens for minutes: a line that drops is dialled again while it lasts.
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { again(webSocket, r) }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { again(webSocket, r) }
+            })
+        } catch (e: Exception) { null }
+        if (ws != null) synchronized(sockets) { sockets.add(ws) }
+    }
+    private fun again(ws: WebSocket, r: String) {
+        synchronized(sockets) { sockets.remove(ws) }
+        if (pages == null || closed || now() > fields.t + BrowserLink.SESSION_TTL) return
+        scope.launch { delay(2000); dial(r) }
     }
     private fun frame(s: String) {
         if (closed) return
@@ -119,6 +141,7 @@ class BrowserLinkJob(private val ctx: Context, private val scope: CoroutineScope
             LinkEvent.fromJson(j.getJSONObject(2).toString()) ?: return
         } catch (e: Exception) { return }
         synchronized(seen) { if (!seen.add(ev.id)) return }
+        if (pages != null) { pageStep(synchronized(pages) { pages.feed(ev, now()) } ?: return); return }
         val n = synchronized(session) { session.done(ev, now()) } ?: return     // anything but this browser's done is ignored without a word
         scope.launch { phase = Phase.Filled(n); stopListening() }
     }
@@ -133,29 +156,131 @@ class BrowserLinkJob(private val ctx: Context, private val scope: CoroutineScope
         if (Demo.mode != null) return
         listen()
         scope.launch {
-            val ev = session.hello(phoneName(), now())
+            val ev = pages?.hello(phoneName(), now()) ?: session.hello(phoneName(), now())
             helloTook = ev != null && publish(ev) > 0
             if (helloTook == false && phase !is Phase.Pairing && phase !is Phase.Failed) {
                 // The KEY has not been asked to save anything the browser could not then be told about.
                 KeyClient.log("browser link: no relay took the hello")
             }
         }
-        if (trust == BrowserLink.Trust.KNOWN) scope.launch { run() }
+        if (trust == BrowserLink.Trust.KNOWN) go()
     }
+
+    private fun go() { if (pages != null) loop = scope.launch { pagesRun() } else scope.launch { run() } }
 
     /** The owner says this is their browser: remember it, then go on. */
     fun pairAndGo() {
         if (phase !is Phase.Pairing) return
         BrowserStore.pair(fields)
         phase = Phase.Connecting
-        scope.launch { run() }
+        go()
     }
 
     /** The owner says no: the browser is told, nothing is asked of the KEY. */
     fun refuse() {
         if (phase !is Phase.Pairing) return
         phase = Phase.Failed("Stopped. Nothing was asked of the KEY and nothing was sent.")
+        if (pages != null) { scope.launch { sendEnd(); close() }; return }
         scope.launch { answer(BrowserLink.failedBody("declined")); close() }
+    }
+
+    // ---- page by page (op 4, firmware issue #145): one scan, then one ENTER on the KEY for each page
+
+    /** One step from the browser, already checked by Pages (its key, its time, once, in order). */
+    private fun pageStep(step: BrowserLink.Pages.Step) {
+        when (step) {
+            is BrowserLink.Pages.Step.Asked -> asks.trySend(step.ask)      // answered once the owner has passed the pairing page
+            is BrowserLink.Pages.Step.Done -> scope.launch {
+                if (!closed && phase is Phase.Waiting) phase = Phase.Waiting(
+                    if (step.filled == 0) "The browser got the answer but found no box to fill on the page."
+                    else "The browser filled ${step.filled} box${if (step.filled == 1) "" else "es"} on the page.")
+            }
+            is BrowserLink.Pages.Step.End -> scope.launch { if (!closed) { phase = Phase.Ended("The browser has finished. Nothing is kept on this phone or in the browser."); close() } }
+        }
+    }
+
+    /** The owner's Stop: the browser is told, and nothing after it counts. */
+    fun stop() {
+        if (pages == null || closed) return
+        phase = Phase.Ended("Stopped. The browser was told, and nothing more will be sent.")
+        scope.launch { sendEnd(); close() }
+    }
+
+    private suspend fun sendEnd() {
+        val ev = pages?.let { synchronized(it) { it.end(now()) } } ?: return
+        publish(ev)
+    }
+
+    /** Nothing is asked of the KEY before the browser asks. The KEY's link is opened at the first ask and
+     *  kept up between asks, so the next page is quick; it is given back at `end`, at Stop, or five minutes
+     *  after the QR was made. An ask that fails is answered with its reason and the session stays open. */
+    private suspend fun pagesRun() {
+        val p = pages ?: return
+        for (i in 0 until 100) { if (helloTook != null) break; delay(100) }
+        if (helloTook == false) {
+            phase = Phase.Failed("None of the QR's relays could be reached, so the browser cannot be answered. Nothing was asked of the KEY. Check this phone's internet, then make a new QR in the browser.")
+            close(); return
+        }
+        phase = Phase.Waiting("")
+        scope.launch {
+            delay(maxOf(0L, (fields.t + BrowserLink.SESSION_TTL - now()) * 1000))
+            if (!closed) { phase = Phase.Ended("The browser stops listening five minutes after it makes a QR, and that time is up. Make a new QR to go on."); sendEnd(); close() }
+        }
+        var pending: BrowserLink.Ask? = null
+        while (!closed) {
+            val first = pending ?: asks.receiveCatching().getOrNull() ?: return
+            pending = null
+            var fresh = true                 // nothing has been answered on this link yet
+            try {
+                KeyClient.session(ctx) { ch, hello ->
+                    var ask: BrowserLink.Ask? = first
+                    while (ask != null && !closed) {
+                        val a = ask
+                        asking = a.what
+                        phase = Phase.OnKey("Reaching your KEY for this page.")
+                        var leave = false
+                        val body: String; val note: String
+                        try {
+                            body = BrowserLinkKey.page(ch, hello.life, fields, a) { say -> if (!closed) phase = Phase.OnKey(say) }
+                            note = ""
+                        } catch (e: BrowserLinkKey.Stop) {
+                            // The KEY's mode or lock may change before the next page: ask it afresh then.
+                            leave = e.reason == "locked" || e.reason == "not-vault" || e.reason == "busy"
+                            sendGot(a, BrowserLink.gotFailed(a.i, e.reason), e.text); ask = if (leave) null else asks.receiveCatching().getOrNull(); fresh = false
+                            continue
+                        } catch (e: KeyFailure) {
+                            // A link that went quiet between pages: the same ask once more on a new link.
+                            if (!fresh) { pending = a; return@session }
+                            sendGot(a, BrowserLink.gotFailed(a.i, "error"), e.text); return@session
+                        }
+                        sendGot(a, body, note)
+                        fresh = false
+                        ask = asks.receiveCatching().getOrNull()
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The KEY could not be reached at all: this page is answered with the reason, the session stays open.
+                val text = (e as? KeyFailure)?.text ?: "Something went wrong talking to the KEY (${e.javaClass.simpleName})."
+                if (synchronized(p) { p.waiting?.i } == first.i) sendGot(first, BrowserLink.gotFailed(first.i, "error"), text)
+            }
+        }
+    }
+
+    /** One page's answer to the browser. `failed` is the sentence for the phone when it did not happen. */
+    private suspend fun sendGot(a: BrowserLink.Ask, body: String, failed: String) {
+        val p = pages ?: return
+        val ev = synchronized(p) { p.got(a.i, body, now()) }
+        val took = ev != null && publish(ev) > 0
+        if (closed) return
+        asking = null
+        if (failed.isEmpty() && took) answered += 1
+        phase = Phase.Waiting(when {
+            failed.isNotEmpty() -> "$failed The browser was told."
+            !took -> "The KEY answered, but no relay took the answer, so the browser has nothing to fill. Check this phone's internet."
+            else -> "Sent to the browser, encrypted for it alone."
+        })
     }
 
     private suspend fun run() {
@@ -208,7 +333,7 @@ class BrowserLinkJob(private val ctx: Context, private val scope: CoroutineScope
         return publish(ev) > 0
     }
 
-    fun close() { closed = true; stopListening() }
+    fun close() { closed = true; asks.close(); loop?.cancel(); stopListening() }
 
     companion object {
         private val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).pingInterval(20, TimeUnit.SECONDS).build()

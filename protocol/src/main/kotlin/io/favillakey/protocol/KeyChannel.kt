@@ -283,6 +283,9 @@ class KeyChannel(
         try { return AppChannel.parseOtp(a.body) } catch (e: BodyStatus) { throw KeyFailure(AppChannel.fillStatusText(e.status)) }
     }
 
+    /** OTP's own answer, for a caller with its own words for each refusal (the browser link's code page). */
+    suspend fun otpRaw(site: String): AppChannel.Answer = request(AppChannel.C_OTP, AppChannel.otpBody(site, now()), timeoutMs = 35_000)
+
     /** ASSESS: have the KEY score up to [limit] entries it has never scored
      *  (24 per unlock). Returns opening (scoring now) and unseen (never scored),
      *  or null when this KEY has no ASSESS (before 11ab) or it refused softly. */

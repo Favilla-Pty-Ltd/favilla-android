@@ -27,6 +27,11 @@ object BrowserLink {
     const val WEB_PREFIX = "https://favillakey.io/link/#"
 
     const val OP_NEW = 1; const val OP_CHANGE = 2; const val OP_FILL = 3
+    /** Page by page (firmware issue #145): one scan, then the browser asks for each page's boxes in turn. */
+    const val OP_PAGES = 4
+    /** What a page can ask for, and how many asks one session takes. */
+    val ASKS = listOf("user", "login", "code", "new", "change")
+    const val MAX_ASKS = 8
 
     /** The reasons the extension knows; anything else it shows as "error". */
     val WHY = listOf("declined", "locked", "busy", "timeout", "no-login", "not-vault", "error")
@@ -108,7 +113,7 @@ object BrowserLink {
         }
         if (q["v"] != "1") throw Refused("unknown version")
         val o = q["o"] ?: ""; val ts = q["t"] ?: ""
-        if (o != "1" && o != "2" && o != "3") throw Refused("bad field")
+        if (o != "1" && o != "2" && o != "3" && o != "4") throw Refused("bad field")
         if (ts.length != 10 || !ts.all { it in '0'..'9' }) throw Refused("bad field")
         val b = unb64url(q["b"] ?: "") ?: throw Refused("bad base64")
         val e = unb64url(q["e"] ?: "") ?: throw Refused("bad base64")
@@ -248,11 +253,121 @@ object BrowserLink {
         UNKNOWN,     // browsers are paired and this is not one of them: the warning, hard to tap through
     }
 
-    /** A saved password (op 3) never goes to a browser that is not already paired without the warning. */
+    /** A saved password (op 3, and op 4, which can ask for one) never goes to a browser that is not already
+     *  paired without the warning. */
     fun trust(f: Fields, paired: List<Browser>): Trust {
         val key = f.b.hex()
         if (paired.any { it.key == key }) return Trust.KNOWN
-        return if (paired.isEmpty() && f.op != OP_FILL) Trust.FIRST else Trust.UNKNOWN
+        return if (paired.isEmpty() && f.op != OP_FILL && f.op != OP_PAGES) Trust.FIRST else Trust.UNKNOWN
+    }
+
+    // ---- Page by page (op 4, firmware issue #145): the phone's side
+
+    /** What the browser asks for the page in front of the owner. `user` is null when the ask gave none. */
+    class Ask(val i: Int, val what: String, val user: String?)
+
+    private val DIGITS = Regex("^[0-9]{6,8}$")
+
+    /** The answer to one ask, carrying what its page asked for and nothing more (the browser refuses any
+     *  other field). null when a field is missing, too long, or not this page's. For `user` the answer is the
+     *  username alone: the password the KEY sent with it is never given to this function. */
+    fun gotBody(i: Int, what: String, user: String? = null, password: String? = null, current: String? = null, code: String? = null): String? {
+        fun ok(s: String?, max: Int) = s != null && s.isNotEmpty() && s.length <= max
+        val head = "{\"t\":\"got\",\"i\":$i,\"ok\":true"
+        fun u() = if (user != null) ",\"u\":" + LinkEvent.quote(user) else ""
+        if (user != null && !ok(user, 100)) return null
+        return when (what) {
+            "user" -> if (ok(user, 100) && password == null && current == null && code == null) head + u() + "}" else null
+            "login" -> if (ok(password, 200) && current == null && code == null) head + ",\"p\":" + LinkEvent.quote(password!!) + u() + "}" else null
+            "code" -> if (code != null && DIGITS.matches(code) && user == null && password == null && current == null) head + ",\"o\":" + LinkEvent.quote(code) + "}" else null
+            "new" -> if (ok(password, 200) && user == null && current == null && code == null) head + ",\"p\":" + LinkEvent.quote(password!!) + "}" else null
+            "change" -> if (ok(password, 200) && ok(current, 200) && code == null) head + ",\"p\":" + LinkEvent.quote(password!!) + ",\"c\":" + LinkEvent.quote(current!!) + u() + "}" else null
+            else -> null
+        }
+    }
+
+    /** It will not happen for this page. The session stays open. */
+    fun gotFailed(i: Int, why: String): String = "{\"t\":\"got\",\"i\":$i,\"ok\":false,\"why\":" + LinkEvent.quote(if (why in WHY) why else "error") + "}"
+
+    const val END_BODY = "{\"t\":\"end\"}"
+
+    /** The phone's side of a page-by-page session: one key made for it, the hello, then each ask taken once
+     *  and in order, one at a time, 8 at most, until `end` or 5 minutes after the QR was made. Only this
+     *  session's browser key counts. Anything that does not open, verify and fit is ignored without a word. */
+    class Pages(val fields: Fields, private val secret: ByteArray = Session.freshSecret()) {
+        val pub: ByteArray = SchnorrEC.xonly(secret) ?: error("the session key is out of range")
+        val code: String = code(fields.b, fields.e, pub)
+        var over = false
+            private set
+        /** The ask that is open (taken, not yet answered), or null. */
+        var waiting: Ask? = null
+            private set
+        private var taken = 0        // the highest i taken
+        private var answered = 0     // the highest i answered
+        private var filledFor = 0    // the highest i the browser said it filled
+
+        sealed class Step {
+            class Asked(val ask: Ask) : Step()
+            class Done(val i: Int, val filled: Int) : Step()
+            object End : Step()
+        }
+
+        fun late(now: Long): Boolean = now > fields.t + SESSION_TTL
+
+        fun hello(name: String, now: Long, nonce: ByteArray = GiftWrap.systemRandom(32), aux: ByteArray = GiftWrap.systemRandom(32)): LinkEvent? =
+            seal(secret, fields.e, helloBody(name), now, nonce, aux)
+
+        fun filter(): String = "{\"kinds\":[$KIND],\"#p\":[" + LinkEvent.quote(pub.hex()) + "],\"since\":" + (fields.t - 60) + "}"
+
+        private fun whole(v: Any?): Int? = (v as? Double)?.takeIf { it == Math.floor(it) && it >= 0 && it <= 1000 }?.toInt()
+
+        /** One event from a relay. null for anything that is not this session's next step. */
+        fun feed(ev: LinkEvent, now: Long): Step? {
+            if (over || late(now)) return null
+            val m = open(secret, ev) ?: return null
+            if (m.from != fields.e.hex()) return null
+            if (m.at < fields.t - 60 || m.at > fields.t + SESSION_TTL + 60) return null
+            when (m.body["t"]) {
+                "end" -> { over = true; waiting = null; return Step.End }
+                "ask" -> {
+                    if (waiting != null) return null                                   // one at a time
+                    val i = whole(m.body["i"]) ?: return null
+                    if (i != taken + 1 || i > MAX_ASKS) return null                    // once, and in order
+                    val w = m.body["w"] as? String ?: return null
+                    if (w !in ASKS) return null
+                    val u = m.body["u"]
+                    if (u != null && (u !is String || u.isEmpty() || u.length > 100 || !plain(u))) return null
+                    if (w == "new" && u == null) return null
+                    taken = i
+                    val ask = Ask(i, w, u as String?)
+                    waiting = ask
+                    return Step.Asked(ask)
+                }
+                "done" -> {
+                    val i = whole(m.body["i"]) ?: return null
+                    val n = whole(m.body["filled"]) ?: return null
+                    if (i != answered || i <= filledFor || n > 100) return null
+                    filledFor = i
+                    return Step.Done(i, n)
+                }
+                else -> return null
+            }
+        }
+
+        /** The answer to the open ask, once. `body` is gotBody's or gotFailed's for the same i. */
+        fun got(i: Int, body: String, now: Long, nonce: ByteArray = GiftWrap.systemRandom(32), aux: ByteArray = GiftWrap.systemRandom(32)): LinkEvent? {
+            if (over || waiting?.i != i) return null
+            val ev = seal(secret, fields.e, body, now, nonce, aux) ?: return null
+            waiting = null; answered = i
+            return ev
+        }
+
+        /** The owner's Stop, or the phone giving up: once, and nothing after it counts. */
+        fun end(now: Long, nonce: ByteArray = GiftWrap.systemRandom(32), aux: ByteArray = GiftWrap.systemRandom(32)): LinkEvent? {
+            if (over) return null
+            over = true; waiting = null
+            return seal(secret, fields.e, END_BODY, now, nonce, aux)
+        }
     }
 }
 
@@ -272,6 +387,61 @@ object BrowserLinkKey {
         else -> Stop("error", what + " " + AppChannel.pwStatusText(st))
     }
     private fun status(a: AppChannel.Answer): Int = if (a.body.isEmpty()) 0xFF else a.body.u8(0)
+
+    /** One page of op 4 (firmware issue #145) on an open VAULT session: the `got` body for the browser. A
+     *  Stop here answers this page with its reason and leaves the session open for the next ask. For `user`
+     *  the KEY's answer has the password in it: it is dropped here and goes nowhere. */
+    suspend fun page(ch: KeyChannel, life: Int, f: BrowserLink.Fields, ask: BrowserLink.Ask, say: (String) -> Unit): String {
+        try {
+            if (life == 1) throw Stop("locked", LOCKED)
+            if (life == 3 || life == 4) throw Stop("not-vault", VAULT)
+            val g = BrowserLink.Fields(f.op, f.b, f.e, f.t, f.relays, f.name, f.site, ask.user ?: f.user)
+            fun other(u: String): String? = if (u.isNotEmpty() && (ask.user == null || u != ask.user)) u else null
+            val tooLong = Stop("error", "That login is too long to send to the browser.")
+            return when (ask.what) {
+                "user" -> {
+                    val login = fill(ch, g, say, "The page asks for your username. The KEY shows ${f.site}. Press ENTER there.")
+                    BrowserLink.gotBody(ask.i, "user", user = login.user) ?: throw Stop("no-login", "The KEY's login for ${f.site} has no username to send.")
+                }
+                "login" -> {
+                    val login = fill(ch, g, say, "The page asks for your password. The KEY shows ${f.site}. Press ENTER there.")
+                    BrowserLink.gotBody(ask.i, "login", user = other(login.user), password = login.password) ?: throw tooLong
+                }
+                "code" -> {
+                    say("The page asks for a one-time code. The KEY shows the code for ${f.site}. Press ENTER there.")
+                    val a = ch.otpRaw(f.site)
+                    if (a.rsp != AppChannel.R_OTP) throw refusal(status(a), "The KEY refused.")
+                    val code = try { AppChannel.parseOtp(a.body) } catch (e: BodyStatus) {
+                        throw when (e.status) {
+                            0x02 -> Stop("declined", "Cancelled on the KEY, or nobody pressed ENTER in time. Nothing was sent.")
+                            0x03 -> Stop("no-login", "The KEY has no one-time code saved for ${f.site}.")
+                            else -> refusal(e.status, "The KEY refused.")
+                        }
+                    } catch (e: BodyMalformed) { throw Stop("error", "The KEY's answer couldn't be read.") }
+                    BrowserLink.gotBody(ask.i, "code", code = code) ?: throw Stop("error", "The KEY's code is not one this page can take.")
+                }
+                "new" -> {
+                    val entry = logins(ch, f.site).firstOrNull { it.user.equals(g.user, ignoreCase = true) }
+                    val site = entry?.site ?: Sites.family(f.site)
+                    val new = makeAndSave(ch, entry, site, entry?.user ?: g.user, say,
+                        if (entry == null) "The page asks for a new password. The KEY shows NEW ENTRY for $site. Hold ENTER there to save it."
+                        else "The KEY already has this login, so it shows CHANGE ENTRY for $site. Hold ENTER there to save the new password.")
+                    BrowserLink.gotBody(ask.i, "new", password = new) ?: throw Stop("error", "The new password could not be sent to the browser.")
+                }
+                "change" -> {
+                    val login = fill(ch, g, say, "Step 1 of 2. The KEY shows ${f.site}. Press ENTER there to send the current password to the browser's form.")
+                    val entry = logins(ch, f.site).firstOrNull { it.user.equals(login.user, ignoreCase = true) }
+                        ?: throw Stop("no-login", "The KEY has no login for ${f.site} to change.")
+                    val new = makeAndSave(ch, entry, entry.site, entry.user, say, "Step 2 of 2. The KEY shows CHANGE ENTRY for ${f.site}. Hold ENTER there to save the new password.")
+                    BrowserLink.gotBody(ask.i, "change", user = other(login.user), password = new, current = login.password) ?: throw tooLong
+                }
+                else -> throw Stop("error", "The browser asked for something this app does not know.")
+            }
+        } catch (e: Stop) {
+            // The session stays open: the browser can ask again, so no new QR is needed.
+            throw Stop(e.reason, e.text.replace("then make a new QR in the browser.", "then ask again from the browser."))
+        }
+    }
 
     /** The whole of one op on an open VAULT session. `life` is HELLO's. `say` is given what to do on the KEY.
      *  Returns the result's body for the browser. The password is in that string and nowhere else. */
