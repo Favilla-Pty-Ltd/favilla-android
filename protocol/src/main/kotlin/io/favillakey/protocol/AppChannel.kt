@@ -540,30 +540,42 @@ object AppChannel {
 
     /** The HEALTH bodies for one whole bucket, in parts of HEALTH_PART. null for
      *  a bucket under HEALTH_MIN suffixes, or one that will not pack. */
-    fun healthParts(prefix: String, suffixes: List<String>): List<ByteArray>? {
+    fun healthParts(prefix: String, suffixes: List<String>, short: Boolean = false): List<ByteArray>? {
         if (suffixes.size < HEALTH_MIN) return null
         val out = ArrayList<ByteArray>(); var sent = 0
         while (sent < suffixes.size) {
             val end = minOf(sent + HEALTH_PART, suffixes.size)
-            val body = healthBody(prefix, suffixes.subList(sent, end), end < suffixes.size) ?: return null
+            val body = healthBody(prefix, suffixes.subList(sent, end), end < suffixes.size, short) ?: return null
             out.add(body); sent = end
         }
         return out
     }
 
-    fun healthBody(prefix: String, suffixes: List<String>, more: Boolean = false): ByteArray? {
+    /** `short` (KEY 11il, firmware issue #143): each line is only its first 5
+     *  bytes (10 of the 35 hex digits), bit 14 of n set on every part. */
+    fun healthBody(prefix: String, suffixes: List<String>, more: Boolean = false, short: Boolean = false): ByteArray? {
         if (prefix.length != 5 || suffixes.size > HEALTH_PART) return null
         val p = packHex(prefix + "0") ?: return null
-        var d = p
-        val n = suffixes.size or (if (more) 0x8000 else 0)
-        d += byteArrayOf((n and 0xFF).toByte(), (n shr 8).toByte())
+        val out = java.io.ByteArrayOutputStream(p.size + 2 + suffixes.size * (if (short) 5 else 18))
+        out.write(p)
+        val n = suffixes.size or (if (more) 0x8000 else 0) or (if (short) 0x4000 else 0)
+        out.write(n and 0xFF); out.write(n shr 8)
         for (s in suffixes) {
             if (s.length != 35) return null
             val x = packHex(s + "0") ?: return null
-            d += x
+            if (short) out.write(x, 0, 5) else out.write(x)
         }
-        return d
+        return out.toByteArray()
     }
+
+    /** After the KEY's answer to the FIRST part of a bucket sent short: 0x07
+     *  there means a KEY before 11il (the app never sends under HEALTH_MIN
+     *  lines, so it is not "too small"): send the bucket again in the long
+     *  form and keep to it for the session. */
+    fun healthFallsBack(short: Boolean, part: Int, refused07: Boolean): Boolean = short && part == 0 && refused07
+
+    /** How many buckets are fetched ahead of the one being sent (issue #143). */
+    const val HEALTH_AHEAD = 4
 
     /** Pack an even-length hex string, high nibble first. null on a bad digit. */
     fun packHex(s: String): ByteArray? {

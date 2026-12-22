@@ -19,11 +19,14 @@ import io.favillakey.protocol.KeyChannel
 import io.favillakey.protocol.KeyFailure
 import io.favillakey.protocol.VaultCourier
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 
 enum class Screen { Home, Pair, Vault, Nostr, Bitcoin, Settings }
 
@@ -483,13 +486,27 @@ class AppModel(private val ctx: Context) {
             if (page.prefixes.isEmpty()) { lastPending = page.pending; break }
             if (page.pending == lastPending && page.prefixes.isEmpty()) break
             lastPending = page.pending
-            for (prefix in page.prefixes) {
-                val suffixes = Hibp.range(prefix)
-                val parts = AppChannel.healthParts(prefix, suffixes) ?: throw KeyFailure(AppChannel.hibpUnreached)
-                var left = page.pending
-                for (body in parts) left = ch.health(body).pending
-                buckets++
-                loading = "Checking breaches ($buckets ${if (buckets == 1) "bucket" else "buckets"})"
+            // Issue #143: the next few lists are fetched while one is being
+            // sent. A fetch that failed is met only at its own turn, so a list
+            // in the middle of being sent is always finished first.
+            supervisorScope {
+                val fetches = HashMap<Int, Deferred<List<String>>>()
+                fun ahead(i: Int) {
+                    for (j in i until minOf(i + AppChannel.HEALTH_AHEAD, page.prefixes.size))
+                        if (j !in fetches) { val p = page.prefixes[j]; fetches[j] = async { Hibp.range(p) } }
+                }
+                try {
+                    for ((i, prefix) in page.prefixes.withIndex()) {
+                        ahead(i)
+                        val suffixes = fetches.remove(i)!!.await()
+                        ahead(i + 1)
+                        ch.healthBucket(prefix, suffixes)
+                        buckets++
+                        loading = "Checking breaches ($buckets ${if (buckets == 1) "bucket" else "buckets"})"
+                    }
+                } finally {
+                    fetches.values.forEach { it.cancel() }
+                }
             }
         }
         val b = "$buckets ${if (buckets == 1) "bucket" else "buckets"}"

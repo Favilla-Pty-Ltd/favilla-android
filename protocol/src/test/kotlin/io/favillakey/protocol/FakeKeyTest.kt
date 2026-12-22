@@ -7,6 +7,7 @@ package io.favillakey.protocol
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -28,6 +29,9 @@ class FakeKey(private val perNotify: Int = 3) : KeyWire {
     private val clientId = "c1c2c3c4c5c6c7c8".unhex()
     private var commit: ByteArray? = null
     var code = ""
+    /** 11il: false = a KEY before short breach lines (answers 0x07 to them). */
+    var takesShort = true
+    val healthBodies = ArrayList<ByteArray>()
 
     override suspend fun write(value: ByteArray) {
         require(value.size % 64 == 0 && value.size <= perWrite * 64) { "whole reports, up to $perWrite per write" }
@@ -102,6 +106,12 @@ class FakeKey(private val perNotify: Int = 3) : KeyWire {
                 answer(0xB8, ctr, bytesOf(200, 0, 0x01, apiBody.size and 0xFF, apiBody.size shr 8) + apiBody, c)
             }
             AppChannel.C_FIND -> answer(0xC2, ctr, bytesOf(4, 0), c)       // not in VAULT mode
+            AppChannel.C_HEALTH -> {
+                healthBodies.add(body)
+                val short = body.size >= 5 && (body.u8(4) and 0x40) != 0
+                if (short && !takesShort) answer(0xBF, ctr, bytesOf(0x07), c)
+                else answer(AppChannel.R_HEALTH, ctr, bytesOf(0, 3, 0, 0), c)
+            }
             else -> answer(0xBF, ctr, bytesOf(0x07), c)
         }
     }
@@ -153,6 +163,47 @@ class FakeKeyTest {
         assertEquals(2, ch.dupCount().extras)
         assertEquals("654321", ch.otp("example.com"))
         try { ch.find("example.com"); fail("not VAULT") } catch (e: KeyFailure) { assertTrue(e.text.contains("NOSTR mode")) }
+    }
+
+    private fun channel(key: FakeKey): KeyChannel = runBlocking {
+        val ch = KeyChannel(key, pair(key), MemoryCounter(), now = { 1796169600L })
+        key.notify = { ch.onNotify(it) }
+        ch.start()
+        ch
+    }
+    private fun n(b: ByteArray) = b.u8(3) or (b.u8(4) shl 8)
+
+    // Firmware issue #143 (KEY 11il): breach lists go as 5 bytes a line.
+    @Test fun aBreachListGoesShortToAKeyThatTakesIt() = runBlocking {
+        val key = FakeKey(); val ch = channel(key)
+        val suffixes = (0 until 1500).map { "%035X".format(it) }
+        val (left, parts) = ch.healthBucket("5BAA6", suffixes)
+        assertEquals(3, left); assertEquals(2, parts)
+        assertEquals(listOf(1000 or 0xC000, 500 or 0x4000), key.healthBodies.map { n(it) })
+        assertEquals(listOf(5 + 5000, 5 + 2500), key.healthBodies.map { it.size })
+        assertTrue(ch.healthShort)
+    }
+
+    @Test fun anOlderKeyGetsTheWholeListAgainLongAndStaysLong() = runBlocking {
+        val key = FakeKey(); key.takesShort = false
+        val ch = channel(key)
+        val suffixes = (0 until 1500).map { "%035X".format(it) }
+        val (_, parts) = ch.healthBucket("5BAA6", suffixes)
+        assertEquals(2, parts)
+        // one short part refused, then the whole list long: nothing short after that
+        assertEquals(listOf(1000 or 0xC000, 1000 or 0x8000, 500), key.healthBodies.map { n(it) })
+        assertFalse(ch.healthShort)
+        key.healthBodies.clear()
+        ch.healthBucket("ABCDE", suffixes.take(100))
+        assertEquals(listOf(100), key.healthBodies.map { n(it) })
+        assertEquals(5 + 100 * 18, key.healthBodies[0].size)
+    }
+
+    @Test fun aShortListIsNeverSent() = runBlocking {
+        val key = FakeKey(); val ch = channel(key)
+        try { ch.healthBucket("5BAA6", (0 until 99).map { "%035X".format(it) }); fail("sent") }
+        catch (e: KeyFailure) { assertEquals(AppChannel.hibpUnreached, e.text) }
+        assertTrue(key.healthBodies.isEmpty())
     }
 
     @Test fun aReplayRefusalRaisesTheCounterAndGoesAgain() = runBlocking {

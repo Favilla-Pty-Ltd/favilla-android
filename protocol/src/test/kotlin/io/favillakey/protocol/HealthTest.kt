@@ -48,6 +48,20 @@ class HealthTest {
         assertEquals(500, n1)
     }
 
+    // The same vectors as the iPhone app's Tests/main.swift (firmware issue #143).
+    @Test fun shortLinesAreTheFirstFiveBytesWithBit14() {
+        val one = listOf("1E4C9B93F3F0682250B6CF8331B7EE68FD8")
+        assertEquals("5baa6001401e4c9b93f3", AppChannel.healthBody("5BAA6", one, short = true)!!.hex())
+        assertEquals("5baa6001c01e4c9b93f3", AppChannel.healthBody("5BAA6", one, more = true, short = true)!!.hex())
+        assertEquals("5baa6001801e4c9b93f3f0682250b6cf8331b7ee68fd80", AppChannel.healthBody("5BAA6", one, more = true)!!.hex())
+        val parts = AppChannel.healthParts("5BAA6", List(2100) { one[0] }, short = true)!!
+        assertEquals(listOf(5 + 5000, 5 + 5000, 5 + 500), parts.map { it.size })
+        assertNull(AppChannel.healthParts("5BAA6", List(99) { one[0] }, short = true))
+        assertEquals(true, AppChannel.healthFallsBack(true, 0, true))
+        assertEquals(false, AppChannel.healthFallsBack(true, 1, true))
+        assertEquals(false, AppChannel.healthFallsBack(false, 0, true))
+    }
+
     @Test fun tooShortBucketIsNotSent() {
         val suffixes = (0 until 99).map { "%035X".format(it) }  // < HEALTH_MIN
         assertNull(AppChannel.healthParts("ABCDE", suffixes))

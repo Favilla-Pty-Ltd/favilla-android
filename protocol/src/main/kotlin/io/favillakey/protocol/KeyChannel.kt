@@ -32,6 +32,8 @@ open class KeyFailure(val text: String) : Exception(text)
 /** The KEY refused without a MAC: [0xBF][cmd][status]. 0x08 and 0x0A mean the pairing is gone on the KEY. */
 class KeyRefused(val cmd: Int, val status: Int) : KeyFailure(AppChannel.statusText(status))
 
+private const val HEALTH_NOT_TAKEN = "The KEY didn't accept the breach list, nothing was checked."
+
 class KeyChannel(
     private val wire: KeyWire,
     val creds: Credentials,
@@ -297,13 +299,42 @@ class KeyChannel(
     }
 
     /** One HEALTH round: send a bucket body (or empty to read progress). */
-    suspend fun health(body: ByteArray = ByteArray(0)): AppChannel.HealthPage {
+    suspend fun health(body: ByteArray = ByteArray(0)): AppChannel.HealthPage =
+        healthOrNull(body) ?: throw KeyFailure(HEALTH_NOT_TAKEN)
+
+    /** null = the KEY answered 0x07 to a bucket part: it took no verdict from it (issue #73). */
+    private suspend fun healthOrNull(body: ByteArray): AppChannel.HealthPage? {
         val a = request(AppChannel.C_HEALTH, body, timeoutMs = 20_000)
-        if (a.rsp == AppChannel.R_ERR && a.body.firstOrNull()?.toInt()?.and(0xFF) == 0x07 && body.isNotEmpty())
-            throw KeyFailure("The KEY didn't accept the breach list, nothing was checked.")
+        if (a.rsp == AppChannel.R_ERR && a.body.firstOrNull()?.toInt()?.and(0xFF) == 0x07 && body.isNotEmpty()) return null
         if (a.rsp == AppChannel.R_ERR) throw refusal(a)
         if (a.rsp != AppChannel.R_HEALTH) throw KeyFailure("This KEY doesn't have the breach check yet (firmware 11s).")
         try { return AppChannel.parseHealth(a.body) } catch (e: BodyStatus) { throw KeyFailure(AppChannel.pwStatusText(e.status)) }
+    }
+
+    /** 11il (firmware issue #143): lines go as their first 5 bytes until this
+     *  KEY refuses that form; then 18 bytes for the rest of the session. */
+    var healthShort = true
+        private set
+
+    /** One whole breach list to the KEY, in parts: (still pending, parts sent).
+     *  A list under HEALTH_MIN lines is never sent (issue #73). */
+    suspend fun healthBucket(prefix: String, suffixes: List<String>): Pair<Int, Int> {
+        while (true) {
+            val short = healthShort
+            val parts = AppChannel.healthParts(prefix, suffixes, short) ?: throw KeyFailure(AppChannel.hibpUnreached)
+            var left = 0; var again = false
+            for ((i, body) in parts.withIndex()) {
+                val page = healthOrNull(body)
+                if (page == null) {
+                    if (!AppChannel.healthFallsBack(short, i, true)) throw KeyFailure(HEALTH_NOT_TAKEN)
+                    log?.invoke("the KEY doesn't take short breach lines (before 11il): 18 bytes a line from here")
+                    healthShort = false; again = true
+                    break
+                }
+                left = page.pending
+            }
+            if (!again) return Pair(left, parts.size)
+        }
     }
 
     suspend fun genPw(body: ByteArray = AppChannel.genPwBody()): String {
