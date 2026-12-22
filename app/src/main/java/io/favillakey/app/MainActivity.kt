@@ -138,7 +138,9 @@ class MainActivity : ComponentActivity() {
             FavillaTheme {
                 val strip = if (model.screen == Screen.Nostr) pageColour ?: Brand.c.bg else Brand.c.bg
                 Box(Modifier.fillMaxSize().background(strip).safeDrawingPadding()) {
-                    when (model.screen) {
+                    // The browser link's page is over whatever is on screen: a link from the
+                    // phone's camera can arrive on any page (firmware issue #144).
+                    if (model.linkShown) BrowserLinkScreen(model) else when (model.screen) {
                         Screen.Home -> if (model.switchTo != 0) SwitchScreen(model) else HomeScreen(model)
                         Screen.Pair -> PairScreen(model)
                         Screen.Vault -> VaultScreen(model)
@@ -167,12 +169,24 @@ class MainActivity : ComponentActivity() {
             }
         }
         handleShare(intent)
+        handleLink(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (::model.isInitialized) handleShare(intent)
+        if (::model.isInitialized) { handleShare(intent); handleLink(intent) }
+    }
+
+    /** https://favillakey.io/link/#... from the phone's camera or any app (firmware issue #144). Any web page
+     *  can open such a link, so it gets the same checks as a scan. It holds the site and the username: it is
+     *  never logged, and the intent is dropped once read so it is not read again when the app is brought back. */
+    private fun handleLink(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW || intent.data == null) return
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val text = intent.dataString
+        setIntent(Intent(this, MainActivity::class.java))
+        model.linkFromOutside(text)
     }
 
     private fun handleShare(intent: Intent?) {

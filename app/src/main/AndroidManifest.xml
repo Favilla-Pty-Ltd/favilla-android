@@ -40,11 +40,21 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|fontScale"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- The browser link from the phone's own camera (firmware issue #144): https://favillakey.io/link/
+                 and nothing else on the site. The site's /.well-known/assetlinks.json names this app. The one
+                 task (singleTask) takes the link, so a run already going is kept and not started twice. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="favillakey.io" android:path="/link/" />
             </intent-filter>
             <!-- A file shared to Favilla from another app is sealed into the open folder. -->
             <intent-filter>

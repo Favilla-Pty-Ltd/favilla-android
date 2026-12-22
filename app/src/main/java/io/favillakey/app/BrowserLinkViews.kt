@@ -105,6 +105,11 @@ fun BrowserLinkRun(m: AppModel, job: BrowserLinkJob) {
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         CloseRow("Close") { m.closeLink() }
+        if (m.linkKept) Card {
+            Text("A browser link is already open", style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
+            Text("This one is kept and the new QR was not taken. Finish or close this one, then scan the new QR.", style = Brand.body, color = c.grey, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
+            BrandButton("OK", filled = false) { m.linkKept = false }
+        }
         Text(headline, style = Brand.headline, color = if (warning) c.danger else c.ink)
         Card {
             SectionLabel(what, color = c.grey)

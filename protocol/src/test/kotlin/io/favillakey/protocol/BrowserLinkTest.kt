@@ -50,6 +50,24 @@ class BrowserLinkTest {
 
     private fun refusal(u: String, at: Long): String? = try { BrowserLink.readQr(u, at); null } catch (e: BrowserLink.Refused) { e.why }
 
+    // The camera form (firmware issue #144): the same fields behind the web prefix, and no other address.
+    @Test @Suppress("UNCHECKED_CAST") fun theCameraFormReadsTheSameAndNoOtherAddressDoes() {
+        val rest = uri.substring(BrowserLink.PREFIX.length)
+        val a = BrowserLink.readQr(uri, now); val w = BrowserLink.readQr(BrowserLink.WEB_PREFIX + rest, now)
+        assertEquals(BrowserLink.digest(a).hex(), BrowserLink.digest(w).hex())      // the digest covers every field
+        assertEquals(listOf(a.op, a.t, a.relays, a.name, a.site, a.user, a.b.hex(), a.e.hex()), listOf(w.op, w.t, w.relays, w.name, w.site, w.user, w.b.hex(), w.e.hex()))
+        for (p in listOf("http://favillakey.io/link/#", "https://www.favillakey.io/link/#", "https://favillakey.io.evil.example/link/#", "https://favillakey.io/link/?",
+                         "https://favillakey.io/link#", " https://favillakey.io/link/#", "HTTPS://favillakey.io/link/#", "https://favillakey.io/link/?x=1#"))
+            assertEquals(p, "not a link QR", refusal(p + rest, now))
+        for (row in V["qr_refused"] as List<List<Any?>>) {
+            val u = row[1] as String
+            if (!u.startsWith(BrowserLink.PREFIX)) continue
+            val why = refusal(u, num(row[2]))
+            assertNotNull(why)
+            assertEquals("camera form: ${row[0]}", why, refusal(BrowserLink.WEB_PREFIX + u.substring(BrowserLink.PREFIX.length), num(row[2])))
+        }
+    }
+
     @Test @Suppress("UNCHECKED_CAST") fun refusesEveryBadQr() {
         val bad = V["qr_refused"] as List<List<Any?>>
         assertTrue(bad.size >= 5)

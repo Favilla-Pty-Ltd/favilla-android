@@ -103,10 +103,25 @@ class AppModel(private val ctx: Context) {
     var browsersShown by mutableStateOf(false)
 
     fun openLink() { error = null; notice = null; linkJob?.close(); linkJob = null; linkRefused = null; browsersShown = false; linkShown = true }
+    /** A link came from outside while a run was going: the run is kept and the page says so. */
+    var linkKept by mutableStateOf(false)
     fun closeLink() {
         val ran = linkJob != null
-        linkJob?.close(); linkJob = null; linkRefused = null; linkShown = false
-        if (ran && demo == null && paired) refresh()          // a login may have been made or changed on the KEY
+        linkJob?.close(); linkJob = null; linkRefused = null; linkShown = false; linkKept = false
+        // A login may have been made or changed on the KEY: read the list now in VAULT, else at its next opening.
+        if (ran && demo == null && paired) { if (screen == Screen.Vault) refresh() else loaded = false }
+    }
+
+    /** A browser link opened from outside the app: the phone's camera, or any app or web page (firmware issue
+     *  #144). The same page and the same checks as a scan, on whatever page the app is showing. A run that is
+     *  already going is kept. The link is never logged. */
+    fun linkFromOutside(text: String?) {
+        if (demo != null) return
+        if (linkJob != null) { linkKept = true; return }
+        KeyClient.log("browser link: a link from outside the app")
+        error = null; notice = null; linkRefused = null; browsersShown = false; linkKept = false
+        linkShown = true
+        linkScanned(text)
     }
     fun linkAgain() { linkJob?.close(); linkJob = null; linkRefused = null }
 

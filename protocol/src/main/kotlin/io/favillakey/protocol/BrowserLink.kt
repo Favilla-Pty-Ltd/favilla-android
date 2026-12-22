@@ -20,6 +20,11 @@ object BrowserLink {
     const val SKEW = 30L             // and may be at most 30 s ahead of the phone's clock
     const val SESSION_TTL = 300L     // the browser stops listening 5 minutes after the QR
     const val PREFIX = "favilla:link?"
+    /** The camera form (22 Dec 2026, firmware issue #144): the same QR as a web
+     *  link, so the phone's own camera opens the app. Everything after `#` is
+     *  exactly what follows `favilla:link?`. Either prefix, exactly as written,
+     *  and no other (no `www.`, no `http:`, no query). */
+    const val WEB_PREFIX = "https://favillakey.io/link/#"
 
     const val OP_NEW = 1; const val OP_CHANGE = 2; const val OP_FILL = 3
 
@@ -90,9 +95,10 @@ object BrowserLink {
 
     /** Read and check a scanned QR. Throws Refused unless every check passes. `now` is the phone's clock, Unix seconds. */
     fun readQr(uri: String, now: Long): Fields {
-        if (uri.length > 1200 || !uri.startsWith(PREFIX)) throw Refused("not a link QR")
+        val lead = listOf(PREFIX, WEB_PREFIX).firstOrNull { uri.startsWith(it) }
+        if (uri.length > 1200 || lead == null) throw Refused("not a link QR")
         val q = HashMap<String, String>()
-        for (kv in uri.substring(PREFIX.length).split("&")) {
+        for (kv in uri.substring(lead.length).split("&")) {
             val i = kv.indexOf('=')
             if (i < 1) throw Refused("bad field")
             val k = kv.substring(0, i)
