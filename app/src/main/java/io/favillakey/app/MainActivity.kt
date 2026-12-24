@@ -284,7 +284,11 @@ fun HomeScreen(m: AppModel) {
                 }
                 Messages(m, Modifier.padding(top = 12.dp))
             }
-            Spacer(Modifier.height(24.dp))
+            // The privacy policy, reachable with no KEY paired (firmware issue #157).
+            Text("Privacy policy", style = Brand.small, color = c.grey, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                modifier = Modifier.fillMaxWidth().clickable { m.openPrivacy() }.padding(vertical = 14.dp))
+            Spacer(Modifier.height(10.dp))
         }
     }
 }
@@ -414,7 +418,9 @@ fun NostrScreen(m: AppModel, client: NostrClient) {
 @Composable
 fun SettingsScreen(m: AppModel, providerOn: Boolean, openProviderSettings: () -> Unit) {
     val c = Brand.c
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    // Sample runs "settings-...-end" show the foot of the page.
+    val scroll = rememberScrollState(if (m.demo?.endsWith("-end") == true) Int.MAX_VALUE else 0)
+    Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
         TopBar(right = {
             Text("Done", style = Brand.font(15, FontWeight.SemiBold), color = c.brass,
                 modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50)).clickable { m.go(Screen.Home) }.padding(horizontal = 16.dp, vertical = 12.dp))
@@ -518,6 +524,10 @@ fun SettingsScreen(m: AppModel, providerOn: Boolean, openProviderSettings: () ->
                 val lines = synchronized(KeyClient.logLines) { KeyClient.logLines.toList().takeLast(14) }
                 Text(if (lines.isEmpty()) "Nothing yet. The log holds timings and statuses, never a password." else lines.joinToString("\n"),
                     style = Brand.font(12), color = c.grey, modifier = Modifier.padding(top = 8.dp))
+            }
+            SectionLabel("About", Modifier.padding(top = 10.dp))
+            Card(padding = 0.dp) {
+                ListRow("Privacy policy", AppModel.PRIVACY_SHOWN) { m.openPrivacy() }
             }
             Text("Favilla for Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = Brand.small, color = c.faint, modifier = Modifier.padding(vertical = 18.dp))
         }

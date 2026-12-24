@@ -36,6 +36,10 @@ class FoundKey(val found: BleLink.Companion.Found?, val name: String, val rssi: 
 }
 
 class AppModel(private val ctx: Context) {
+    companion object {
+        const val PRIVACY_URL = "https://favillakey.io/privacy/"
+        const val PRIVACY_SHOWN = "favillakey.io/privacy"
+    }
     /** For the pieces that run beside the model (the browser link). */
     val appContext: Context get() = ctx.applicationContext ?: ctx
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -246,6 +250,9 @@ class AppModel(private val ctx: Context) {
         notice = "On the KEY's screen. Opening ${e.site}."
         openSite(e.site)
     }
+
+    /// The privacy policy, in the in-app browser. Needs no KEY (firmware issue #157).
+    fun openPrivacy() = openSite(PRIVACY_URL)
 
     private fun openSite(site: String) {
         val url = if (site.startsWith("http")) site else "https://$site"
