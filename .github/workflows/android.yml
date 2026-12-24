@@ -63,6 +63,28 @@ jobs:
           name: favilla-android-apk
           path: out/*.apk
 
+      # The build Google Play takes (an Android App Bundle). It leaves here unsigned:
+      # the upload key never goes to GitHub; the owner signs the file on their own computer.
+      - name: Build the store bundle (unsigned)
+        run: ./gradlew --no-daemon :app:bundleRelease
+
+      - name: Check the store bundle
+        run: |
+          aab=app/build/outputs/bundle/release/app-release.aab
+          unzip -l "$aab" > bundle.txt
+          grep -q "base/assets/nostr/pwa.html" bundle.txt
+          grep -q "base/assets/nostr/bridge.js" bundle.txt
+          grep -q "base/assets/privileged-apps.json" bundle.txt || { echo "::error::no trusted-browser list in the store bundle: do not upload it, run the build again"; exit 1; }
+          if grep -qE "META-INF/[^/]*\.(RSA|DSA|EC)$" bundle.txt; then echo "::error::the bundle is signed; it should leave here unsigned"; exit 1; fi
+          if unzip -p "$aab" base/manifest/AndroidManifest.xml | grep -aq debuggable; then echo "::error::the bundle is debuggable"; exit 1; fi
+          cp "$aab" "out/favilla-store-${GITHUB_RUN_NUMBER}-unsigned.aab"
+          ls -l out; sha256sum out/*.aab
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: favilla-store-bundle-unsigned
+          path: out/*.aab
+
       - name: Let the emulator use hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

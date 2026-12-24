@@ -6,6 +6,8 @@ local.properties
 .kotlin/
 captures/
 *.apk
+*.aab
+*.jks
 *.keystore
 app/src/main/assets/nostr/
 app/src/main/assets/privileged-apps.json
