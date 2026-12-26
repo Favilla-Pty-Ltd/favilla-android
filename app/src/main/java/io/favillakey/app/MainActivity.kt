@@ -249,9 +249,9 @@ fun HomeScreen(m: AppModel) {
             Text("Where to?", style = Simple.title, color = c.ink, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
             val inVault = m.paired && (m.life == 1 || m.life == 2)
             val inNostr = m.paired && m.life == 3
-            ModeRow(R.drawable.mode_vault, "VAULT", "Passwords and passkeys", if (inVault) "KEY IS HERE" else if (inNostr) "SWITCH THE KEY" else null, inVault) { m.openDoor(2) }
-            ModeRow(R.drawable.mode_nostr, "NOSTR", "Notes and messages", if (inNostr) "KEY IS HERE" else if (inVault) "SWITCH THE KEY" else null, inNostr) { m.openDoor(3) }
-            ModeRow(R.drawable.mode_bitcoin, "BITCOIN", "Watch here, sign on the KEY", null, false) { m.go(Screen.Bitcoin) }
+            ModeRow(R.drawable.mode_vault, "VAULT", "Passwords and passkeys", inVault) { m.openDoor(2) }
+            ModeRow(R.drawable.mode_nostr, "NOSTR", "Notes and messages", inNostr) { m.openDoor(3) }
+            ModeRow(R.drawable.mode_bitcoin, "BITCOIN", "Watch here, sign on the KEY", false) { m.go(Screen.Bitcoin) }
             Spacer(Modifier.height(8.dp))
         }
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -282,24 +282,20 @@ fun HomeScreen(m: AppModel) {
     }
 }
 
-/** One mode: its mark, its name, one line, and where the KEY is if that is worth saying. */
+/** One mode: its mark, its name and one line. A brass edge where the KEY is; the words are on the KEY's card. */
 @Composable
-private fun ModeRow(icon: Int, title: String, line: String, tag: String?, here: Boolean, onClick: () -> Unit) {
+private fun ModeRow(icon: Int, title: String, line: String, here: Boolean, onClick: () -> Unit) {
     val c = Brand.c
     val shape = RoundedCornerShape(16.dp)
     Row(
         Modifier.fillMaxWidth().clip(shape).background(c.card).border(1.dp, if (here) c.brass else c.line, shape)
-            .heightIn(min = 92.dp).clickable(onClick = onClick).padding(horizontal = 18.dp),
+            .heightIn(min = 104.dp).clickable(onClick = onClick).padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(icon), contentDescription = null, tint = c.ink, modifier = Modifier.size(44.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = Brand.font(19, FontWeight.Bold, 2.0), color = c.ink)
-            Text(line, style = Brand.font(14), color = c.grey, maxLines = 1)
-        }
-        if (tag != null) {
-            if (here) Text(tag, style = Brand.font(11, FontWeight.SemiBold, 1.5), color = c.onBrass, modifier = Modifier.clip(RoundedCornerShape(50)).background(c.brassFill).padding(horizontal = 8.dp, vertical = 4.dp))
-            else Text(tag, style = Brand.font(11, FontWeight.SemiBold, 1.5), color = c.grey)
+            Text(line, style = Brand.font(15), color = c.grey, maxLines = 1)
         }
         MenuIcon("right", c.grey, 18.dp)
     }

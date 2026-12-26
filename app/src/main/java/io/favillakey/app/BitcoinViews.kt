@@ -214,7 +214,7 @@ private fun BtcHome(m: AppModel) {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SimpleRow("server", "Server", if (s.usingPublic) "Public" else (s.server?.text ?: ""), big = false, info = { showing = BtcInfo.Server }, infoLabel = "About the server") { showServer = true }
             SimpleRow("activity", "Updates",
-                if (s.wallets.isEmpty()) "Starts with your first wallet" else if (!s.live) "Connecting" else if (bg) "Live while open, checked when closed" else "Live while open",
+                if (s.wallets.isEmpty()) "Starts with your first wallet" else if (!s.live && Demo.mode == null) "Connecting" else if (bg) "Live while open, checked when closed" else "Live while open",
                 big = false, info = { showing = BtcInfo.Updates }, infoLabel = "About updates") { showUpdates = true }
             Box {
                 SimpleRow("dollar", "Currency", s.currency.ifEmpty { "None" }, big = false) { currencyOpen = true }
@@ -734,7 +734,7 @@ private fun ReceiveTab(w: BitcoinWallet, d: Descriptor?, v: WalletView?) {
         if (!checking || d.isMultisig) QrImage("bitcoin:" + address.uppercase(), Modifier.padding(horizontal = 30.dp))
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Address ${index + 1}, $state", style = Brand.font(15), color = c.grey)
-            Text(address, style = Brand.font(13, FontWeight.SemiBold), color = c.ink, maxLines = 2, textAlign = TextAlign.Center)
+            Text(address, style = Brand.font(14, FontWeight.SemiBold), color = c.ink, maxLines = 2, textAlign = TextAlign.Center)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ChipButton("copy", "Copy", Modifier.weight(1f)) { clip.setText(AnnotatedString(address)) }
@@ -915,12 +915,12 @@ private fun Tab(title: String, icon: Int, active: Boolean, modifier: Modifier = 
     Column(
         modifier.clip(RoundedCornerShape(12.dp)).background(if (active) c.brassFill else c.card)
             .then(if (active) Modifier else Modifier.border(1.dp, c.line, RoundedCornerShape(12.dp)))
-            .clickable(onClick = onClick).padding(vertical = 9.dp),
+            .clickable(onClick = onClick).padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(icon), contentDescription = null, tint = fg, modifier = Modifier.size(19.dp))
-        Text(title, style = Brand.font(11, FontWeight.SemiBold), color = fg, maxLines = 1)
+        androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(icon), contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
+        Text(title, style = Brand.font(13, FontWeight.SemiBold), color = fg, maxLines = 1)
     }
 }
 

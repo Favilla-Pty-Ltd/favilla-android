@@ -111,8 +111,14 @@ object BitcoinStore {
         val p = price ?: return null
         if (currency.isEmpty()) return null
         val value = sats.toDouble() / 100_000_000 * p
-        val symbol = when (currency) { "AUD", "USD", "CAD" -> "$"; "EUR" -> "€"; "GBP" -> "£"; "JPY" -> "¥"; else -> "" }
-        return if (currency == "JPY") "$symbol${"%,.0f".format(value)} $currency" else "$symbol${"%,.2f".format(value)} $currency"
+        // As the iPhone app writes it: the phone's own way with a currency (A$761.50 where the dollar is not the phone's own).
+        return runCatching {
+            val f = java.text.NumberFormat.getCurrencyInstance()
+            f.currency = java.util.Currency.getInstance(currency)
+            f.maximumFractionDigits = if (currency == "JPY") 0 else 2
+            f.minimumFractionDigits = f.maximumFractionDigits
+            f.format(value)
+        }.getOrNull()
     }
 
     private var loadedDemo: String? = null
@@ -401,7 +407,7 @@ object BitcoinStore {
     fun loadDemo(mode: String) {
         if (loadedDemo == mode) return
         reset(); loadedDemo = mode
-        currency = "AUD"; price = 152_300.0
+        currency = "AUD"; price = 152_300.0; rates = listOf(5.0, 5.0, 3.0, 1.0)   // sample figures, not real ones
         val d = Descriptor.parse(single) ?: return
         val data = WalletData().apply { tip = 926_010 }
         fun fund(index: Long, value: Long, height: Int, salt: Byte): ByteArray {
@@ -436,10 +442,12 @@ object BitcoinStore {
         if (mode != "btc-multisig-untested" && (mode.startsWith("btc-add") || mode.startsWith("btc-scan") || mode == "btc-info" || mode.startsWith("btc-multisig"))) adding = true
     }
 
-    /** Three keys for the sample multisig (the public test vector's key under three names): never fund it. */
-    val multisigKeys: List<String> = listOf("73c5da0a", "9a41c07e", "5e02b6d3").map {
-        "[$it/48h/0h/0h/2h]xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V"
-    }
+    /** Three keys for the sample multisig (the multisig keys of three public BIP-39 test vectors): never fund it. */
+    val multisigKeys: List<String> = listOf(
+        "[73c5da0a/48h/0h/0h/2h]xpub6DkFAXWQ2dHxq2vatrt9qyA3bXYU4ToWQwCHbf5XB2mSTexcHZCeKS1VZYcPoBd5X8yVcbXFHJR9R8UCVpt82VX1VhR28mCyxUFL4r6KFrf",
+        "[b8688df1/48h/0h/0h/2h]xpub6FQya7zGhR92kacYsNnjreouvnHJMpXYsUXnW6NJJAJRCKsa26TzDy4LdnGhEurr3d6y1J8PJ7EEMKQp74XTqYvmGJNogYXSKDszYHtF8mX",
+        "[3f635a63/48h/0h/0h/2h]xpub6FHZCoNb3tg3o1GAJQxSwgFNF8mLRtTk2GgkF7n5rwzoxBhUEdFWa8cyZRHqytAzKZWsKz8627cQEMCCfR5GDSv6yXegqirpgDUX41Pxybr",
+    )
 
     /** The public BIP-39 test vector wallet (same string as the iPhone app's BitcoinDemo.single). */
     const val single = "wpkh([73c5da0a/84h/0h/0h]xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V/<0;1>/*)"

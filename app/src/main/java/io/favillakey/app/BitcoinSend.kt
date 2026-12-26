@@ -383,7 +383,7 @@ private fun Radio(on: Boolean) {
 private fun KV(k: String, v: String, strong: Boolean = false) {
     val c = Brand.c
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.Top) {
-        Text(k, style = Brand.small, color = c.grey, modifier = Modifier.weight(1f))
+        Text(k, style = Brand.font(15), color = c.grey, modifier = Modifier.weight(1f))
         Text(v, style = Brand.font(if (strong) 17 else 15, FontWeight.SemiBold), color = c.ink)
     }
 }
