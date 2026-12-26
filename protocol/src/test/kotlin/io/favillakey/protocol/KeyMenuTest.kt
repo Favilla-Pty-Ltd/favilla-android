@@ -30,7 +30,7 @@ class KeyMenuTest {
         assertTrue((KeyMenu.receiveCheck(false, 0) ?: "").contains("Address 1 here is Receive #0 there"))
         assertNotNull(KeyMenu.receiveCheck(false, 99)); assertNull(KeyMenu.receiveCheck(false, 100))
         val multi = KeyMenu.receiveCheck(true, 5) ?: ""
-        assertTrue(multi.contains("On the KEY: Bitcoin > Receive > Verify address, then scan this code") && multi.contains("Yours: Receive #5"))
+        assertTrue(multi.contains("On the KEY: Bitcoin > Receive > Verify address, then scan this code") && multi.contains("a tick and receive address #5 of this wallet") && !multi.contains("Yours:"))
         assertNotNull(KeyMenu.receiveCheck(true, 250))
     }
 

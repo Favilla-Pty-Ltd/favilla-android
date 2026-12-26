@@ -38,9 +38,11 @@ object KeyMenu {
      *  [index] is the wallet's own, from 0: the app shows it as "Address index+1", the KEY as
      *  "Receive #index". Receive > Verify address is for a multisig only: the KEY has that row only
      *  once a multisig wallet is added, and it refuses a single-sig address. Null where the KEY
-     *  cannot show the address. The same words as the iPhone app's KeyMenu.receiveCheck. */
+     *  cannot show the address. The multisig line names no words from the KEY's answer: it reads
+     *  "Yours: Receive #5" before #163 and "It matches / Receive address #5 of" with it; both show a
+     *  tick, or a cross for an address that is not the wallet's. The same words as the iPhone app's KeyMenu.receiveCheck. */
     fun receiveCheck(multisig: Boolean, index: Long): String? {
-        if (multisig) return "Before a large payment, check this address on your KEY. On the KEY: Bitcoin > Receive > Verify address, then scan this code. The KEY should say Yours: Receive #$index."
+        if (multisig) return "Before a large payment, check this address on your KEY. On the KEY: Bitcoin > Receive > Verify address, then scan this code. The KEY should show a tick and receive address #$index of this wallet. If it shows a cross, do not use the address."
         if (index > LAST_RECEIVE_ON_KEY) return null
         return "Before a large payment, check this address on your KEY. On the KEY: Bitcoin > Receive (then Single-sig, if it asks). Move to Receive #$index and compare it with this address. The KEY counts from 0, so Address ${index + 1} here is Receive #$index there."
     }
