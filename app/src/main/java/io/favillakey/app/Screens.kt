@@ -580,6 +580,15 @@ fun ColumnScope.ChangePassword(m: AppModel, e: AppChannel.ListEntry) {
 }
 
 @Composable
+fun Fact(label: String, value: String, bad: Boolean, modifier: Modifier = Modifier) {
+    val c = Brand.c
+    Column(modifier.clip(RoundedCornerShape(12.dp)).background(c.card).padding(horizontal = 12.dp, vertical = 12.dp)) {
+        Text(label.uppercase(), style = Brand.font(10, FontWeight.SemiBold, 1.6), color = c.grey, maxLines = 1)
+        Text(value, style = Brand.font(15, FontWeight.SemiBold), color = if (bad) c.danger else c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+@Composable
 fun AddPage(m: AppModel) {
     val c = Brand.c
     var site by remember { mutableStateOf("") }
