@@ -34,6 +34,28 @@ class KeyMenuTest {
         assertNotNull(KeyMenu.receiveCheck(true, 250))
     }
 
+    /** The "On your KEY" strip (#164 section 4): the table in the issue, row for row. The same checks as the iPhone app's. */
+    @Test fun theStrip() {
+        fun names(r: KeyMenu.Route, g: Boolean = true) = KeyMenu.steps(r, g).joinToString(">") { it.name }
+        fun icons(r: KeyMenu.Route, g: Boolean = true) = KeyMenu.steps(r, g).joinToString(",") { it.icon }
+        assertEquals("Bitcoin>Wallets>Single-sig>Send addresses", names(KeyMenu.Route.ScanPrivate)); assertEquals("bitcoin,wallets,key,keyshield", icons(KeyMenu.Route.ScanPrivate))
+        assertEquals("Bitcoin>Wallets>Single-sig>Watch-only key", names(KeyMenu.Route.ScanXpub)); assertEquals("bitcoin,wallets,key,eye", icons(KeyMenu.Route.ScanXpub))
+        assertEquals("Bitcoin>Wallets>Set up multisig>1 Share this KEY", names(KeyMenu.Route.MultiShare)); assertEquals("bitcoin,wallets,setup,qr", icons(KeyMenu.Route.MultiShare))
+        assertEquals("Bitcoin>Wallets>Set up multisig>2 Add the wallet", names(KeyMenu.Route.MultiAdd)); assertEquals("bitcoin,wallets,setup,scan", icons(KeyMenu.Route.MultiAdd))
+        assertEquals("Bitcoin>Wallets>Set up multisig>3 Check it", names(KeyMenu.Route.MultiCheck)); assertEquals("bitcoin,wallets,setup,verify", icons(KeyMenu.Route.MultiCheck))
+        assertEquals("Bitcoin>Receive>Verify address", names(KeyMenu.Route.ReceiveMultisig)); assertEquals("bitcoin,receive,verify", icons(KeyMenu.Route.ReceiveMultisig))
+        assertEquals("Bitcoin>Receive", names(KeyMenu.Route.ReceiveSingle)); assertEquals("bitcoin,receive", icons(KeyMenu.Route.ReceiveSingle))
+        assertEquals("Bitcoin>Sign", names(KeyMenu.Route.Sign)); assertEquals("bitcoin,sign", icons(KeyMenu.Route.Sign))
+        assertEquals("choose 0 to 99", KeyMenu.then(KeyMenu.Route.ScanPrivate)); assertEquals("choose 100 to 199", KeyMenu.then(KeyMenu.Route.ScanPrivate, "100 to 199"))
+        assertEquals("find Receive #5 and compare", KeyMenu.then(KeyMenu.Route.ReceiveSingle, receive = 5))
+        assertEquals("scan this address", KeyMenu.then(KeyMenu.Route.ReceiveMultisig)); assertEquals("scan this code", KeyMenu.then(KeyMenu.Route.Sign))
+        for (r in listOf(KeyMenu.Route.ScanXpub, KeyMenu.Route.MultiShare, KeyMenu.Route.MultiAdd, KeyMenu.Route.MultiCheck)) assertNull(KeyMenu.then(r))
+        assertEquals("Bitcoin>Wallets>Join a multisig", names(KeyMenu.Route.MultiShare, false)); assertEquals("Bitcoin>Wallets>Import multisig", names(KeyMenu.Route.MultiAdd, false))
+        assertEquals("Bitcoin>Wallets>Single-sig>Export watch-only", names(KeyMenu.Route.ScanXpub, false)); assertEquals("Bitcoin>Receive>Verify address", names(KeyMenu.Route.MultiCheck, false))
+        assertEquals("On your KEY: Bitcoin, then Receive. Then find Receive #5 and compare.", KeyMenu.spoken(KeyMenu.Route.ReceiveSingle, receive = 5))
+        assertTrue(KeyMenu.Route.values().all { KeyMenu.steps(it).size >= 2 && KeyMenu.steps(it).first().name == "Bitcoin" })
+    }
+
     @Test fun noRowIsCalledExportCosignerKey() {
         val all = listOf(KeyMenu.shareThisKey, KeyMenu.addTheWallet, KeyMenu.watchOnlyKey, KeyMenu.SEND_ADDRESSES)
         assertTrue(all.none { it.lowercase().contains("cosigner") })

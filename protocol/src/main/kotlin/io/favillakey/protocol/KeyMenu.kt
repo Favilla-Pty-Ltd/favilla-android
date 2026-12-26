@@ -47,6 +47,47 @@ object KeyMenu {
         return "Before a large payment, check this address on your KEY. On the KEY: Bitcoin > Receive (then Single-sig, if it asks). Move to Receive #$index and compare it with this address. The KEY counts from 0, so Address ${index + 1} here is Receive #$index there."
     }
 
+    // The "On your KEY" strip (firmware issue #164, section 4). = KeyMenu.steps, then and spoken in the iPhone app.
+
+    /** One menu step on the KEY: the row's own name, and its icon by the name the KEY's own icon
+     *  files have (firmware docs/brand/menu). The app draws one tile a step. */
+    data class Step(val name: String, val icon: String)
+
+    /** Where a Bitcoin page sends someone on the KEY. */
+    enum class Route { ScanPrivate, ScanXpub, MultiShare, MultiAdd, MultiCheck, ReceiveMultisig, ReceiveSingle, Sign }
+
+    /** The steps, in the KEY's own order. The last one is where the KEY is left. */
+    fun steps(r: Route, guided: Boolean = GUIDED): List<Step> {
+        val btc = Step("Bitcoin", "bitcoin"); val wallets = Step("Wallets", "wallets"); val single = Step("Single-sig", "key")
+        val setup = Step("Set up multisig", "setup"); val receive = Step("Receive", "receive")
+        return when (r) {
+            Route.ScanPrivate -> listOf(btc, wallets, single, Step("Send addresses", "keyshield"))
+            Route.ScanXpub -> listOf(btc, wallets, single, Step(if (guided) "Watch-only key" else "Export watch-only", "eye"))
+            Route.MultiShare -> if (guided) listOf(btc, wallets, setup, Step("1 Share this KEY", "qr")) else listOf(btc, wallets, Step("Join a multisig", "qr"))
+            Route.MultiAdd -> if (guided) listOf(btc, wallets, setup, Step("2 Add the wallet", "scan")) else listOf(btc, wallets, Step("Import multisig", "scan"))
+            Route.MultiCheck -> if (guided) listOf(btc, wallets, setup, Step("3 Check it", "verify")) else listOf(btc, receive, Step("Verify address", "verify"))
+            Route.ReceiveMultisig -> listOf(btc, receive, Step("Verify address", "verify"))
+            Route.ReceiveSingle -> listOf(btc, receive)
+            Route.Sign -> listOf(btc, Step("Sign", "sign"))
+        }
+    }
+
+    /** What follows "Then" under the tiles, or null. [batch] is the KEY's own label for a batch of
+     *  addresses ("0 to 99"); [receive] is the KEY's number for the address, from 0. */
+    fun then(r: Route, batch: String = "0 to 99", receive: Long = 0): String? = when (r) {
+        Route.ScanPrivate -> "choose $batch"
+        Route.ReceiveMultisig -> "scan this address"
+        Route.ReceiveSingle -> "find Receive #$receive and compare"
+        Route.Sign -> "scan this code"
+        else -> null
+    }
+
+    /** The whole strip as one sentence, for TalkBack. */
+    fun spoken(r: Route, batch: String = "0 to 99", receive: Long = 0): String {
+        val t = then(r, batch, receive)
+        return "On your KEY: " + steps(r).joinToString(", then ") { it.name } + (if (t != null) ". Then $t" else "") + "."
+    }
+
     fun path(guided: Boolean, row: Row): String = when (row) {
         Row.Share -> if (guided) "Bitcoin > Wallets > Set up multisig > 1 Share this KEY" else "Bitcoin > Wallets > Join a multisig"
         Row.Add -> if (guided) "Bitcoin > Wallets > Set up multisig > 2 Add the wallet" else "Bitcoin > Wallets > Import multisig"

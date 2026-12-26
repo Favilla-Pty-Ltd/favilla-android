@@ -42,6 +42,9 @@ class BitcoinWallet(
     var descriptor: String,                // with its checksum
     var data: WalletData = WalletData(),
     var registered: Boolean = false,       // multisig: the owner said the KEY has registered it
+    /** Multisig made by the guided setup (firmware issue #164): false until each KEY has said "It matches" for
+     *  address 0 (step 4). Null for a wallet from before the setup, or one brought in from elsewhere. */
+    var tested: Boolean? = null,
     var vaultRequest: ByteArray? = null,
     var vaultTx: ByteArray? = null,
 ) {
@@ -54,6 +57,7 @@ object BitcoinStore {
     var open by mutableStateOf<BitcoinWallet?>(null)
     var infoFor by mutableStateOf<BitcoinWallet?>(null)       // the wallet whose details page is showing
     var adding by mutableStateOf(false)
+    var finishing by mutableStateOf<BitcoinWallet?>(null)      // the multisig wallet whose guided setup is being carried on
     /** The owner's currency for showing amounts ("AUD", "USD"...), or "" for none (then no price is ever fetched). */
     var currency by mutableStateOf("")
     /** One bitcoin in that currency; set by the price fetch. */
@@ -114,7 +118,7 @@ object BitcoinStore {
     private var loadedDemo: String? = null
     private var loaded = false
 
-    fun reset() { wallets.clear(); open = null; infoFor = null; adding = false; currency = ""; price = null; priceProblem = null; server = null; viewCache.clear(); viewOf.clear(); loadedDemo = null }
+    fun reset() { wallets.clear(); open = null; infoFor = null; adding = false; finishing = null; currency = ""; price = null; priceProblem = null; server = null; viewCache.clear(); viewOf.clear(); loadedDemo = null }
 
     // ---- Adding wallets (from a scan or a paste)
 
@@ -183,6 +187,9 @@ object BitcoinStore {
             val f = line.split(SEP)
             if (f.size >= 3 && Descriptor.parse(f[2]) != null) {
                 val w = BitcoinWallet(f[0], f[1], f[2])
+                val flags = f.getOrNull(3) ?: ""
+                w.registered = flags.contains('r')
+                w.tested = if (flags.contains('t')) true else if (flags.contains('u')) false else null
                 p.getString("data_${f[0]}", null)?.let { js -> runCatching { readData(js) }.getOrNull()?.let { w.data = it } }
                 p.getString("vreq_${f[0]}", "")?.takeIf { it.isNotBlank() }?.let { runCatching { w.vaultRequest = it.unhex() } }
                 p.getString("vtx_${f[0]}", "")?.takeIf { it.isNotBlank() }?.let { runCatching { w.vaultTx = it.unhex() } }
@@ -204,7 +211,11 @@ object BitcoinStore {
     }
 
     private fun metaEdit(p: android.content.SharedPreferences): android.content.SharedPreferences.Editor {
-        val lines = wallets.joinToString("\n") { "${it.id}$SEP${it.name.replace(SEP, " ").replace("\n", " ")}$SEP${it.descriptor}" }
+        // A fourth field holds the flags: r = added on its KEYs, t = tested on them, u = not tested yet.
+        val lines = wallets.joinToString("\n") {
+            val flags = (if (it.registered) "r" else "") + (when (it.tested) { true -> "t"; false -> "u"; null -> "" })
+            "${it.id}$SEP${it.name.replace(SEP, " ").replace("\n", " ")}$SEP${it.descriptor}$SEP$flags"
+        }
         val serverText = server?.let { (if (it.tls) "ssl://" else "tcp://") + it.host + ":" + it.port } ?: ""
         return p.edit().putString("wallets", lines).putString("currency", currency).putString("server", serverText)
     }
@@ -258,7 +269,9 @@ object BitcoinStore {
     fun setServer(s: ElectrumServer?, ctx: Context) { server = s; persistMeta(ctx); syncError = null; syncNote = null }
 
     /** The owner said each KEY has registered this multisig wallet. */
-    fun setRegistered(w: BitcoinWallet, ctx: Context) { w.registered = true; persistMeta(ctx) }
+    fun setRegistered(w: BitcoinWallet, ctx: Context) { w.registered = true; persistMeta(ctx); rev++ }
+    /** Step 4 of the guided multisig setup: each KEY has said "It matches" (true), or not yet (false). */
+    fun setTested(w: BitcoinWallet, yes: Boolean, ctx: Context) { w.tested = yes; persistMeta(ctx); rev++ }
 
     /** Rename a wallet (blank keeps the old name). */
     fun rename(w: BitcoinWallet, name: String, ctx: Context) { val t = name.trim(); if (t.isNotEmpty()) { w.name = t; persistMeta(ctx) } }
@@ -388,7 +401,7 @@ object BitcoinStore {
     fun loadDemo(mode: String) {
         if (loadedDemo == mode) return
         reset(); loadedDemo = mode
-        if (mode == "btc-wallet" || mode == "btc-send-review" || mode == "btc-send-fiat") { currency = "AUD"; price = 152_300.0 }
+        currency = "AUD"; price = 152_300.0
         val d = Descriptor.parse(single) ?: return
         val data = WalletData().apply { tip = 926_010 }
         fun fund(index: Long, value: Long, height: Int, salt: Byte): ByteArray {
@@ -410,10 +423,22 @@ object BitcoinStore {
         fund(4, 95_000, 925_900, 6)
         data.receiveUsed = 5
         data.syncedAt = 1_795_910_000
-        wallets.add(BitcoinWallet("demo-single", "Favilla KEY", d.textWithChecksum, data))
-        if (mode == "btc-wallet" || mode == "btc-wallet-info") open = wallets.first()
+        val single = BitcoinWallet("demo-single", "Favilla KEY", d.textWithChecksum, data)
+        // "My multisig", 2 of 3, as the approved pictures show it under the single-sig wallet.
+        val keys = multisigKeys.mapNotNull { io.favillakey.protocol.DescriptorKey.parse(it) }
+        val multi = if (keys.size == 3) BitcoinWallet("demo-multi", "My multisig", Descriptor.multisig(2, keys).textWithChecksum,
+            WalletData().apply { tip = 926_010; syncedAt = 1_795_910_000 }, registered = true, tested = if (mode == "btc-multisig-untested") false else null) else null
+        // The multisig first where the sample run is about it (the wallet page opens the first wallet).
+        if (mode == "btc-multisig-untested" && multi != null) { wallets.add(multi); wallets.add(single) }
+        else { wallets.add(single); multi?.let { wallets.add(it) } }
+        if (mode.startsWith("btc-wallet") || mode.startsWith("btc-receive") || mode.startsWith("btc-send") || mode == "btc-multisig-untested") open = wallets.first()
         if (mode == "btc-wallet-info") infoFor = wallets.first()
-        if (mode == "btc-add") adding = true
+        if (mode != "btc-multisig-untested" && (mode.startsWith("btc-add") || mode.startsWith("btc-scan") || mode == "btc-info" || mode.startsWith("btc-multisig"))) adding = true
+    }
+
+    /** Three keys for the sample multisig (the public test vector's key under three names): never fund it. */
+    val multisigKeys: List<String> = listOf("73c5da0a", "9a41c07e", "5e02b6d3").map {
+        "[$it/48h/0h/0h/2h]xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V"
     }
 
     /** The public BIP-39 test vector wallet (same string as the iPhone app's BitcoinDemo.single). */

@@ -20,11 +20,11 @@ shoot() {   # shoot <file name> <sample run>
 }
 
 adb shell cmd uimode night yes
-for m in unpaired home-vault home-nostr pair pair-code vault vault-tidy vault-sheet vault-add vault-change vault-asking vault-backup vault-link vault-link-pair vault-link-warn vault-link-filled vault-link-pages vault-link-pages-wait vault-link-browsers btc-home btc-wallet btc-wallet-info btc-add settings settings-end settings-nostr x-signin x-waiting x-code x-passkey x-create x-save x-save-change x-failed; do
+for m in unpaired home-vault home-nostr pair pair-code vault vault-tidy vault-sheet vault-add vault-change vault-asking vault-backup vault-link vault-link-pair vault-link-warn vault-link-filled vault-link-pages vault-link-pages-wait vault-link-browsers btc-home btc-add btc-add-more btc-scan-private btc-scan-xpub btc-info btc-multisig-1 btc-multisig btc-multisig-add btc-multisig-test btc-multisig-keep btc-multisig-untested btc-receive btc-receive-check btc-send-review btc-send-review-details btc-send-sign btc-send-sign-info btc-wallet btc-wallet-info settings settings-end settings-nostr x-signin x-waiting x-code x-passkey x-create x-save x-save-change x-failed; do
   shoot "$m" "$m"
 done
 adb shell cmd uimode night no
-for m in home-vault btc-home btc-wallet pair vault vault-sheet x-waiting; do
+for m in home-vault btc-home btc-add btc-scan-private btc-multisig btc-receive btc-send-review btc-send-sign btc-wallet pair vault vault-sheet x-waiting; do
   shoot "light-$m" "$m"
 done
 adb shell cmd uimode night yes

@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -135,17 +137,66 @@ fun BtcSend(w: BitcoinWallet, d: Descriptor, v: WalletView, move: MoveReq?, bump
         }
     }
 
-    if (scanning != SendScan.None) {
-        BtcScanner(
-            prompt = if (scanning == SendScan.Address) "Scan the address to pay." else "Scan the signed transaction on the KEY's screen.",
-            onCancel = { scanning = SendScan.None },
-            onResult = { if (scanning == SendScan.Address) gotAddress(it) else gotSigned(it) },
-        )
-        return
+    if (scanning == SendScan.Address) FullPage(onBack = { scanning = SendScan.None }) {
+        BtcScanner(prompt = "Point this phone at the address to pay.", onCancel = { scanning = SendScan.None }, title = "Scan the address", onResult = { gotAddress(it) })
+    }
+
+    // The sample runs build the public test payment and open the page they are named for.
+    LaunchedEffect(key) {
+        val mode = Demo.mode
+        if (mode != null && mode.startsWith("btc-send") && spend == null) {
+            address = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"; amount = "0.005"; build()
+            if (spend != null && mode.startsWith("btc-send-sign")) step = SendStep.Sign
+        }
+    }
+
+    // The three steps of signing are whole pages over the wallet (26 Dec 2026, firmware issue #164): check the
+    // payment, sign on the KEY, scan its answer back. A bar at the top shows which.
+    val paging = step == SendStep.Review || step == SendStep.Sign
+    var showing by remember { mutableStateOf(if (Demo.mode == "btc-send-sign-info") BtcInfo.Sign else null) }
+    var details by remember { mutableStateOf(Demo.mode == "btc-send-review-details") }
+    val sp0 = spend
+    if (paging && sp0 != null) {
+        fun pageBack() { problem = null; if (scanning == SendScan.Signed) scanning = SendScan.None else if (step == SendStep.Sign) step = SendStep.Review else step = SendStep.Form }
+        FullPage(onBack = { pageBack() }) {
+            if (scanning == SendScan.Signed) {
+                BtcScanner(onCancel = { scanning = SendScan.None }, title = "Scan the KEY's answer", bar = 3 to 3, onResult = { gotSigned(it) })
+            } else {
+                val signing = step == SendStep.Sign
+                TopBar(left = { BackRound("Back") { pageBack() } }, right = { if (signing) InfoButton("About signing") { showing = BtcInfo.Sign } else Spacer(Modifier.size(48.dp)) })
+                Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    StepBar(3, if (signing) 2 else 1)
+                    Text(if (signing) "Sign on the KEY" else "Check the payment", style = Simple.title, color = c.ink)
+                    problem?.let { Text(it, style = Brand.small, color = c.danger) }
+                    if (!signing) {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            ReviewPage(sp0, address, d, details) { details = !details }
+                        }
+                        BrandButton("SIGN ON THE KEY") { problem = null; step = SendStep.Sign }
+                    } else {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            OnYourKey(io.favillakey.protocol.KeyMenu.Route.Sign)
+                            if (d.isMultisig) {
+                                val have = sp0.psbt.signatureCount(0)
+                                Text("Signature ${minOf(have.first + 1, have.second)} of ${have.second}", style = Brand.font(15), color = c.grey)
+                            }
+                            Box(Modifier.padding(horizontal = 30.dp)) { AnimatedQr(bare = true) { n -> Exchange.psbtEncoder(sp0.psbt, n) } }
+                            // In plain view: check the address and the amount on the KEY.
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                MenuIcon("eye", c.brass, 20.dp)
+                                Text("Check address and amount on the KEY", style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
+                            }
+                        }
+                        BrandButton("SCAN THE KEY'S ANSWER") { problem = null; scanning = SendScan.Signed }
+                    }
+                }
+            }
+            showing?.let { InfoSheet(it) { showing = null } }
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        problem?.let { Text(it, style = Brand.small, color = c.danger) }
+        if (!paging) problem?.let { Text(it, style = Brand.small, color = c.danger) }
         when (step) {
             SendStep.Form -> {
                 if (bump != null) Card {
@@ -167,19 +218,7 @@ fun BtcSend(w: BitcoinWallet, d: Descriptor, v: WalletView, move: MoveReq?, bump
                 FeePanel(speed, { speed = it }, customRate, { customRate = it }, s.rates, w.data.syncedAt == 0)
                 BrandButton("REVIEW", enabled = (bump != null || (address.trim().isNotEmpty() && (sendAll || amount.isNotEmpty())))) { build() }
             }
-            SendStep.Review -> spend?.let { sp ->
-                ReviewPage(sp, address, d)
-                BrandButton("SIGN ON THE KEY") { step = SendStep.Sign }
-                BrandButton("CHANGE IT", filled = false) { step = SendStep.Form }
-            }
-            SendStep.Sign -> spend?.let { sp ->
-                val have = sp.psbt.signatureCount(0)
-                SectionLabel(if (d.isMultisig) "Signature ${minOf(have.first + 1, have.second)} of ${have.second}" else "For the KEY's camera")
-                AnimatedQr { n -> Exchange.psbtEncoder(sp.psbt, n) }
-                Text("Hold the KEY's camera to this code until it has read every frame. Then check the address and amount on the KEY's own screen: that screen, not this one, is what you are signing.", style = Brand.small, color = c.grey)
-                BrandButton("SCAN THE KEY'S ANSWER") { problem = null; scanning = SendScan.Signed }
-                BrandButton("BACK", filled = false) { step = SendStep.Review }
-            }
+            SendStep.Review, SendStep.Sign -> {}      // whole pages, drawn above
             SendStep.Ready -> {
                 val sp = spend; val tx = sp?.psbt?.finalized()
                 if (sp != null && tx != null) {
@@ -220,27 +259,41 @@ fun BtcSend(w: BitcoinWallet, d: Descriptor, v: WalletView, move: MoveReq?, bump
 }
 
 @Composable
-private fun ReviewPage(sp: Spend, address: String, d: Descriptor) {
+private fun ReviewPage(sp: Spend, address: String, d: Descriptor, details: Boolean, toggle: () -> Unit) {
     val c = Brand.c
     val paid = sp.psbt.tx.outputs.sumOf { it.value } - sp.changeValue
-    Card {
-        SectionLabel("Check the payment")
-        Spacer(Modifier.height(6.dp))
-        if (address.isBlank()) Text("Replacement — the same recipients, a higher fee", style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
-        else Text(groupFours(address), style = Brand.font(15, FontWeight.SemiBold).copy(fontFamily = FontFamily.Monospace), color = c.ink)
-        Spacer(Modifier.height(8.dp)); Hairline(); Spacer(Modifier.height(8.dp))
-        KV("Amount", "${Amount.btc(paid)} BTC", strong = true)
-        BitcoinStore.fiat(paid)?.let { KV("", "${Amount.sats(paid)} sats · about $it") } ?: KV("", "${Amount.sats(paid)} sats")
-        KV("Fee", "${Amount.sats(sp.fee)} sats · ${"%.1f".format(sp.fee.toDouble() / max(1, sp.vsize))} sat/vB")
-        KV("Total leaving", "${Amount.btc(paid + sp.fee)} BTC")
-        if (sp.changeValue > 0) KV("Change back", "${Amount.btc(sp.changeValue)} BTC")
-        KV("Coins spent", "${sp.inputs.size}")
+    val shape = RoundedCornerShape(16.dp)
+    // The amount, where it goes and the fee. The rest is behind "Details".
+    Column(Modifier.fillMaxWidth().clip(shape).background(c.card).border(1.dp, c.line, shape).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(Amount.btc(paid), style = Brand.font(30, FontWeight.Bold), color = c.ink, maxLines = 1, modifier = Modifier.alignByBaseline())
+                Text("BTC", style = Brand.font(13, FontWeight.SemiBold, 1.5), color = c.brass, modifier = Modifier.alignByBaseline())
+            }
+            BitcoinStore.fiat(paid)?.let { Text("about $it", style = Brand.font(15), color = c.grey) }
+        }
+        Hairline()
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("To", style = Brand.font(15), color = c.grey)
+            // In fours, so it can be compared with the KEY's screen a group at a time.
+            if (address.isBlank()) Text("The same recipients, at a higher fee", style = Brand.font(17, FontWeight.SemiBold), color = c.ink)
+            else Text(groupFours(address), style = Brand.font(17, FontWeight.SemiBold), color = c.ink)
+        }
+        Row(Modifier.fillMaxWidth()) {
+            Text("Fee", style = Brand.font(15), color = c.grey, modifier = Modifier.weight(1f))
+            Text("${Amount.sats(sp.fee)} sats" + (BitcoinStore.fiat(sp.fee)?.let { ", $it" } ?: ""), style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
+        }
     }
-    if (sp.psbt.inputs.any { it.previousTx == null }) Card { Text("This payment is too large to carry its previous transactions in the QR, so the KEY shows the amounts as stated, not proven. Check them on its screen.", style = Brand.small, color = c.brass) }
-    Card {
-        SectionLabel("On the KEY")
-        Spacer(Modifier.height(6.dp))
-        Text(if (d.isMultisig) "Each signer in turn: power the KEY on, choose BITCOIN, enter the BTC PIN, choose SIGN. ${d.threshold} of ${d.keys.size} must sign." else "Power the KEY on, choose BITCOIN, enter the BTC PIN, choose SIGN. Its camera reads the code on the next page.", style = Brand.small, color = c.grey)
+    // In plain view, never only behind an (i): a payment over the limit the KEY can prove.
+    if (sp.psbt.inputs.any { it.previousTx == null })
+        Text("Too large for the KEY to prove the amounts. Check them on its screen against these.", style = Brand.small, color = c.danger)
+    DropHeader("info", "Details", details, toggle)
+    if (details) Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        KV("Total leaving", "${Amount.btc(paid + sp.fee)} BTC")
+        if (sp.changeValue > 0) KV("Change back to you", "${Amount.btc(sp.changeValue)} BTC")
+        KV("Fee rate", "${"%.1f".format(sp.fee.toDouble() / max(1, sp.vsize))} sat/vB")
+        KV("Coins spent", "${sp.inputs.size}")
+        if (d.isMultisig) KV("Signatures needed", "${d.threshold} of ${d.keys.size}")
     }
 }
 

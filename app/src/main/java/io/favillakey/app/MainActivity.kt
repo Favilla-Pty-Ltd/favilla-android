@@ -241,55 +241,67 @@ fun TopBar(left: @Composable () -> Unit = { Spacer(Modifier.size(48.dp)) }, righ
 @Composable
 fun HomeScreen(m: AppModel) {
     val c = Brand.c
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    // The simpler page (26 Dec 2026, firmware issue #164): one line under each mode, and the KEY's own card at
+    // the foot, where its state is said.
+    Column(Modifier.fillMaxSize()) {
         TopBar(left = { RoundButton(label = "Settings", onClick = { m.go(Screen.Settings) }) { Icon(Glyph.Settings, c.brass) } })
-        Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Column(Modifier.padding(top = 10.dp, bottom = 6.dp)) {
-                Text("Where to?", style = Brand.headline, color = c.ink)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.padding(top = 6.dp)) {
-                    val known = m.paired && m.life in 1..4
-                    Box(Modifier.size(9.dp).clip(CircleShape).background(if (known) c.brass else c.faint))
-                    Text(
-                        if (!m.paired) "Not paired with a KEY yet" else if (known) "Your KEY is in " + shortLife(m.life) else "Your KEY's mode isn't known yet",
-                        style = Brand.body, color = c.grey,
-                    )
-                }
-            }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Where to?", style = Simple.title, color = c.ink, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
             val inVault = m.paired && (m.life == 1 || m.life == 2)
             val inNostr = m.paired && m.life == 3
-            ModeCard(
-                R.drawable.mode_vault, "VAULT", if (inVault) "KEY IS HERE" else if (inNostr) "SWITCH THE KEY" else null, here = inVault,
-                text = "Passwords, passkeys and one-time codes. Sign in to sites and apps with a press on the KEY.",
-            ) { m.openDoor(2) }
-            ModeCard(
-                R.drawable.mode_nostr, "NOSTR", if (inNostr) "KEY IS HERE" else if (inVault) "SWITCH THE KEY" else null, here = inNostr,
-                text = "Notes, messages and secure chat, signed by the KEY. Sign for other Nostr apps too.",
-            ) { m.openDoor(3) }
-            ModeCard(R.drawable.mode_bitcoin, "BITCOIN", null, here = false, text = "Watch-only wallets on the phone that the KEY signs for by QR, with its radios off.") { m.go(Screen.Bitcoin) }
+            ModeRow(R.drawable.mode_vault, "VAULT", "Passwords and passkeys", if (inVault) "KEY IS HERE" else if (inNostr) "SWITCH THE KEY" else null, inVault) { m.openDoor(2) }
+            ModeRow(R.drawable.mode_nostr, "NOSTR", "Notes and messages", if (inNostr) "KEY IS HERE" else if (inVault) "SWITCH THE KEY" else null, inNostr) { m.openDoor(3) }
+            ModeRow(R.drawable.mode_bitcoin, "BITCOIN", "Watch here, sign on the KEY", null, false) { m.go(Screen.Bitcoin) }
+            Spacer(Modifier.height(8.dp))
+        }
+        Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
 
-            SectionLabel("Your KEY", Modifier.padding(top = 10.dp))
-            Card {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(if (m.paired) "Paired with this phone" else "Not paired yet", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+            // The KEY's own card, as the approved picture: its state in one line, and one thing to do.
+            val shape = RoundedCornerShape(16.dp)
+            Column(Modifier.fillMaxWidth().clip(shape).background(c.card).border(1.dp, c.line, shape).padding(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(c.bg), contentAlignment = Alignment.Center) { MenuIcon("key", c.brass, 22.dp) }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Your KEY", style = Brand.font(17, FontWeight.SemiBold), color = c.ink)
                         Text(
-                            if (!m.paired) "Have your KEY beside you" else if (m.life in 1..4) "In " + shortLife(m.life) else "Mode not known yet",
-                            style = Brand.small, color = if (m.paired) c.brass else c.grey,
+                            if (!m.paired) "Not paired yet" else if (m.life in 1..4) "Paired. In " + shortLife(m.life) else "Paired. Not found yet",
+                            style = Brand.font(14), color = c.grey, maxLines = 1,
                         )
                     }
-                    Box(Modifier.width(148.dp)) {
-                        if (m.paired) BrandButton(if (m.loading != null) "LOOKING" else "FIND MY KEY", filled = false, enabled = !m.busy) { m.findMyKey() }
-                        else BrandButton("PAIR") { m.openPairing() }
-                    }
+                    val word = if (!m.paired) "Pair" else if (m.loading != null) "Looking" else "Find"
+                    Text(word, style = Brand.font(15, FontWeight.SemiBold), color = if (m.busy && m.paired) c.grey else c.brass,
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = !m.paired || !m.busy) { if (m.paired) m.findMyKey() else m.openPairing() }.padding(horizontal = 14.dp, vertical = 12.dp))
                 }
-                Messages(m, Modifier.padding(top = 12.dp))
+                Messages(m, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp))
             }
             // The privacy policy, reachable with no KEY paired (firmware issue #157).
             Text("Privacy policy", style = Brand.small, color = c.grey, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
                 modifier = Modifier.fillMaxWidth().clickable { m.openPrivacy() }.padding(vertical = 14.dp))
-            Spacer(Modifier.height(10.dp))
         }
+    }
+}
+
+/** One mode: its mark, its name, one line, and where the KEY is if that is worth saying. */
+@Composable
+private fun ModeRow(icon: Int, title: String, line: String, tag: String?, here: Boolean, onClick: () -> Unit) {
+    val c = Brand.c
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(c.card).border(1.dp, if (here) c.brass else c.line, shape)
+            .heightIn(min = 92.dp).clickable(onClick = onClick).padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(icon), contentDescription = null, tint = c.ink, modifier = Modifier.size(44.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = Brand.font(19, FontWeight.Bold, 2.0), color = c.ink)
+            Text(line, style = Brand.font(14), color = c.grey, maxLines = 1)
+        }
+        if (tag != null) {
+            if (here) Text(tag, style = Brand.font(11, FontWeight.SemiBold, 1.5), color = c.onBrass, modifier = Modifier.clip(RoundedCornerShape(50)).background(c.brassFill).padding(horizontal = 8.dp, vertical = 4.dp))
+            else Text(tag, style = Brand.font(11, FontWeight.SemiBold, 1.5), color = c.grey)
+        }
+        MenuIcon("right", c.grey, 18.dp)
     }
 }
 

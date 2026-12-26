@@ -4,6 +4,7 @@
 // of the AnimatedQR view in favilla-ios App/Bitcoin/QRViews.swift.
 package io.favillakey.app
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -23,7 +24,9 @@ import kotlin.math.roundToInt
  * the frame size is raised to stay inside it. The sliders set the pace and the square size, kept between uses.
  */
 @Composable
-fun AnimatedQr(maxFrames: Int = 32, plainOnly: Boolean = false, make: (Int) -> UREncoder) {
+fun AnimatedQr(maxFrames: Int = 32, plainOnly: Boolean = false, bare: Boolean = false, make: (Int) -> UREncoder) {
+    // bare (the simpler pages, 26 Dec 2026): the code alone. A tap on it shows the speed and size sliders.
+    var controls by remember { mutableStateOf(!bare) }
     val c = Brand.c
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("favilla_btc", android.content.Context.MODE_PRIVATE) }
@@ -55,20 +58,20 @@ fun AnimatedQr(maxFrames: Int = 32, plainOnly: Boolean = false, make: (Int) -> U
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        QrImage(part.uppercase(), pad = 10.dp)
+        QrImage(part.uppercase(), if (bare) Modifier.clickable { controls = !controls } else Modifier, pad = 10.dp)
         val e = encoder
-        Text(
+        if (controls) Text(
             if (e == null || e.isSinglePart) "One code" else "Frame ${(frame % max(1, e.seqLen)) + 1} of ${e.seqLen}, repeating",
             style = Brand.small, color = c.grey,
         )
         // Speed slider (left is slow): holds frames a second, stored as seconds a frame.
-        SliderRow("Speed", "Slow", "Fast", (1.0 / seconds).toFloat(), 0.5f, 8f) {
+        if (controls) SliderRow("Speed", "Slow", "Fast", (1.0 / seconds).toFloat(), 0.5f, 8f) {
             seconds = 1.0 / it; prefs.edit().putFloat("qrSeconds", seconds.toFloat()).apply()
         }
-        SliderRow("Squares", "Big", "Small", bytes.toFloat(), 40f, 250f) {
+        if (controls) SliderRow("Squares", "Big", "Small", bytes.toFloat(), 40f, 250f) {
             bytes = (it / 10).roundToInt() * 10.0; prefs.edit().putFloat("qrBytes", bytes.toFloat()).apply(); rebuild()
         }
-        Text("%.1f frames a second  ·  ${bytes.toInt()} bytes a frame".format(1.0 / seconds), style = Brand.font(11), color = c.faint)
+        if (controls) Text("%.1f frames a second  ·  ${bytes.toInt()} bytes a frame".format(1.0 / seconds), style = Brand.font(11), color = c.faint)
     }
 }
 

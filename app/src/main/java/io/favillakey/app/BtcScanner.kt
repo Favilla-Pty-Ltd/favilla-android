@@ -9,6 +9,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -40,27 +41,42 @@ sealed class Scanned {
  * [prompt] is the line under the viewfinder; [onCancel] backs out.
  */
 @Composable
-fun BtcScanner(prompt: String, onCancel: () -> Unit, onResult: (Scanned) -> Unit) {
+fun BtcScanner(
+    prompt: String = "", onCancel: () -> Unit,
+    /** The simpler page (26 Dec 2026, firmware issue #164): a title, the "On your KEY" strip where the code is on
+     *  the KEY, the camera with its corner marks, one short line, and the longer words behind the (i). */
+    title: String = "Scan", route: io.favillakey.protocol.KeyMenu.Route? = null, batch: String = "0 to 99",
+    info: BtcInfo? = null, bar: Pair<Int, Int>? = null, startInfo: Boolean = false,
+    onResult: (Scanned) -> Unit,
+) {
     val c = Brand.c
     val ctx = LocalContext.current
+    val sample = Demo.mode != null
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var denied by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> granted = ok; denied = !ok }
-    LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
+    LaunchedEffect(Unit) { if (!granted && !sample) ask.launch(Manifest.permission.CAMERA) }
+    var showing by remember { mutableStateOf(if (startInfo) info else null) }
 
     // UR accumulation; progress drives the little bar.
     val decoder = remember { URDecoder() }
     var progress by remember { mutableStateOf(0.0) }
     var done by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize()) {
-        TopBar(left = { RoundButton(label = "Cancel", onClick = onCancel) { Icon(Glyph.Close, c.brass, 18.dp) } })
-        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    androidx.activity.compose.BackHandler(enabled = true) { onCancel() }
+    Column(Modifier.fillMaxSize().background(c.bg)) {
+        TopBar(left = { BackRound("Back", onCancel) }, right = { if (info != null) InfoButton { showing = info } else Spacer(Modifier.size(48.dp)) })
+        Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (bar != null) StepBar(bar.second, bar.first)
+            Text(title, style = Simple.title, color = c.ink)
+            if (route != null) OnYourKey(route, batch)
             Box(
-                Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(20.dp)),
+                Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(16.dp)).background(c.card),
                 contentAlignment = Alignment.Center,
             ) {
-                if (granted) {
+                if (sample) Text("The camera shows here", style = Brand.font(15), color = c.grey)
+                else if (granted) {
+
                     AndroidView(factory = { context ->
                         BarcodeView(context).apply {
                             decoderFactory = DefaultDecoderFactory(listOf(BarcodeFormat.QR_CODE))
@@ -83,23 +99,24 @@ fun BtcScanner(prompt: String, onCancel: () -> Unit, onResult: (Scanned) -> Unit
                         }
                     }, modifier = Modifier.fillMaxSize(), onRelease = { it.pause() })
                 } else {
-                    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
-                        Text(
-                            if (denied) "Camera access is off. Turn it on for Favilla in Settings, then come back." else "Waiting for camera…",
-                            style = Brand.body, color = c.grey, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp),
-                        )
-                    }
+                    Text(
+                        if (denied) "Camera access is off. Turn it on for Favilla in Settings, then come back." else "Waiting for the camera",
+                        style = Brand.font(15), color = c.grey, textAlign = TextAlign.Center, modifier = Modifier.padding(40.dp),
+                    )
                 }
+                CornerMarks(Modifier.fillMaxSize().padding(24.dp))
             }
-            Spacer(Modifier.height(16.dp))
-            Text(prompt, style = Brand.body, color = c.grey, textAlign = TextAlign.Center)
-            if (progress > 0.0 && progress < 1.0) {
-                Spacer(Modifier.height(12.dp))
-                ProgressBar(progress)
-                Text("${(progress * 100).toInt()}%", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 4.dp))
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (progress > 0.0 && progress < 1.0) {
+                    ProgressBar(progress)
+                    Text("Reading: ${(progress * 100).toInt()}%. Hold steady.", style = Brand.font(15), color = c.grey, modifier = Modifier.padding(top = 6.dp))
+                } else {
+                    Text(prompt.ifEmpty { "Point this phone at the KEY." }, style = Brand.font(15), color = c.grey, textAlign = TextAlign.Center)
+                }
             }
         }
     }
+    showing?.let { InfoSheet(it) { showing = null } }
 }
 
 @Composable
