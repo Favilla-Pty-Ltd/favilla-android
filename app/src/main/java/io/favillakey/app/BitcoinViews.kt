@@ -51,6 +51,7 @@ import io.favillakey.protocol.Amount
 import io.favillakey.protocol.BIP32Path
 import io.favillakey.protocol.Descriptor
 import io.favillakey.protocol.DescriptorKey
+import io.favillakey.protocol.KeyMenu
 import io.favillakey.protocol.Exchange
 import io.favillakey.protocol.Spend
 import io.favillakey.protocol.URCBOR
@@ -565,7 +566,7 @@ private fun WalletInfoPage(w: BitcoinWallet) {
             Card {
                 SectionLabel("Register on each KEY")
                 Spacer(Modifier.height(6.dp))
-                Text("On the KEY: BITCOIN, Wallets, Import multisig, then scan this. Do it once on every KEY that signs for this wallet, and check the KEY shows ${d.threshold} of ${d.keys.size}.", style = Brand.small, color = c.grey)
+                Text("On the KEY: ${KeyMenu.addTheWallet}, then scan this. Do it once on every KEY that signs for this wallet, and check the KEY shows ${d.threshold} of ${d.keys.size}.", style = Brand.small, color = c.grey)
                 Spacer(Modifier.height(10.dp))
                 AnimatedQr { n -> Exchange.multisigConfigEncoder(w.name, d, n) ?: io.favillakey.protocol.UREncoder("bytes", byteArrayOf(0x40)) }
                 Spacer(Modifier.height(8.dp))
@@ -1033,7 +1034,7 @@ private fun BtcAddWallet() {
     fun gotCosigner(s: Scanned) {
         scanCosigner = false
         val k = offered(s).firstOrNull { it.multisig }
-        if (k == null) { problem = "That code has no cosigner key in it. On the KEY: BITCOIN, Wallets, Export cosigner key."; return }
+        if (k == null) { problem = "That code has no cosigner key in it. On the KEY: ${KeyMenu.shareThisKey}."; return }
         if (cosigners.any { it.key.publicKey.contentEquals(k.key.key.publicKey) }) { problem = "That signer is already in the list."; return }
         problem = null
         cosigners = cosigners + k.key
@@ -1045,7 +1046,7 @@ private fun BtcAddWallet() {
         when (kind) {
             AddKind.Xpub -> {
                 val k = offered(s).firstOrNull { !it.multisig }
-                if (k == null) { problem = "That code has no account key in it. On the KEY: BITCOIN, Wallets, Export xpub."; return }
+                if (k == null) { problem = "That code has no account key in it. On the KEY: ${KeyMenu.watchOnlyKey}."; return }
                 opened(BitcoinStore.add("Favilla KEY", Descriptor.wpkh(k.key), ctx))
             }
             AddKind.Private -> {
@@ -1067,7 +1068,7 @@ private fun BtcAddWallet() {
     }
 
     if (scanCosigner) {
-        BtcScanner(prompt = "On the KEY: BITCOIN, Wallets, Export cosigner key. Scan its code.", onCancel = { scanCosigner = false }, onResult = { gotCosigner(it) })
+        BtcScanner(prompt = "On the KEY: ${KeyMenu.shareThisKey}. Scan the first page.", onCancel = { scanCosigner = false }, onResult = { gotCosigner(it) })
         return
     }
     if (scanImport) {
@@ -1078,7 +1079,7 @@ private fun BtcAddWallet() {
         val kind = scanning!!
         BtcScanner(
             prompt = when (kind) {
-                AddKind.Xpub -> "Point the camera at the KEY's account key code."
+                AddKind.Xpub -> "On the KEY: ${KeyMenu.watchOnlyKey}. Scan the first page."
                 AddKind.Private -> "Point the camera at the KEY's addresses code."
                 AddKind.Vault -> "Point the camera at the vault's public lock code."
             },
@@ -1122,7 +1123,7 @@ private fun BtcAddWallet() {
                     val d = Descriptor.multisig(minOf(threshold, cosigners.size), cosigners)
                     opened(BitcoinStore.add(name.trim(), d, ctx))
                 }
-                Text("After this the wallet is shown as a QR code (Wallet details) for each KEY to register: BITCOIN, Wallets, Import multisig. A KEY signs only for a multisig wallet it has registered.", style = Brand.small, color = c.grey)
+                Text("After this the wallet is shown as a QR code (Wallet details) for each KEY to register. On the KEY: ${KeyMenu.addTheWallet}. A KEY signs only for a multisig wallet it has registered.", style = Brand.small, color = c.grey)
                 Spacer(Modifier.height(16.dp))
             }
         }

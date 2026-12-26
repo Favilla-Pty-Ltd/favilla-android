@@ -117,7 +117,7 @@ object Exchange {
 
     // MARK: A multisig wallet for a signer to register
 
-    /** The Coldcard text config: the KEY registers a wallet from this (BTC door > Wallets > Import multisig). */
+    /** The Coldcard text config: the KEY registers a wallet from this (see KeyMenu.addTheWallet). */
     fun multisigConfig(name: String, d: Descriptor): String? {
         val m = (d.kind as? Descriptor.Kind.WshSortedMulti)?.m ?: return null
         val clean = name.filter { it.code in 0x20..0x7E }.take(20)
