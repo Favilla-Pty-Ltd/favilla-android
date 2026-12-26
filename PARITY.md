@@ -80,3 +80,5 @@ The two apps are twins (see "The twin app" in CLAUDE.md). This list is kept the 
 | BITCOIN: speed up a waiting payment by child pays for parent (firmware #117 part 2), taproot, several recipients, labels, Tor | no | no | |
 | Sample mode with screenshots in CI | yes | yes | |
 | Settings: find my KEY, forget pairing, Bluetooth log | yes | yes | |
+
+- BITCOIN layout (mock-up, branch mock-up-bitcoin): scanner corner marks; Home shows Server "Public" and Updates "Live while open", with "About the server" and "About updates" as drop-downs; multisig titled "Multisig: scan each KEY". iPhone has the same. Not yet: Receive, Send and the multisig step strip.

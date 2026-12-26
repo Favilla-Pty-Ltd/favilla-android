@@ -215,18 +215,21 @@ private fun BtcSettings() {
     val s = BitcoinStore
     var showServer by remember { mutableStateOf(false) }
     var currencyOpen by remember { mutableStateOf(false) }
+    var serverNoteOpen by remember { mutableStateOf(false) }
+    var updatesNoteOpen by remember { mutableStateOf(false) }
 
     SectionLabel("Settings")
     // Server
     Card {
         Text("Server", style = Brand.small, color = c.grey)
         Spacer(Modifier.height(4.dp))
-        Text(if (s.usingPublic) "A public server" else (s.server?.text ?: ""), style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+        Text(if (s.usingPublic) "Public" else (s.server?.text ?: ""), style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
         Spacer(Modifier.height(4.dp))
-        Text(
+        LinkText(if (serverNoteOpen) "Hide about the server" else "About the server") { serverNoteOpen = !serverNoteOpen }
+        if (serverNoteOpen) Text(
             if (s.usingPublic) "Balances and history come from a public Electrum server (the ones Sparrow lists). It sees which addresses are this wallet's, though never a key. Your own server keeps that to yourself."
             else "Balances and history come from your own Electrum server.",
-            style = Brand.small, color = c.grey,
+            style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp),
         )
         Spacer(Modifier.height(8.dp))
         LinkText(if (s.usingPublic) "Use my own server" else "Change the server") { showServer = true }
@@ -262,9 +265,10 @@ private fun BtcSettings() {
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(if (s.live) c.good else c.faint))
-            Text(if (s.live) "Live while Favilla is open" else if (s.wallets.isEmpty()) "Starts with your first wallet" else "Connecting", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+            Text(if (s.live) "Live while open" else if (s.wallets.isEmpty()) "Starts with your first wallet" else "Connecting", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
         }
-        Text("While BITCOIN is on the screen the server tells this phone the moment a payment arrives or confirms, as Sparrow does. Nothing to press.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp))
+        LinkText(if (updatesNoteOpen) "Hide about updates" else "About updates") { updatesNoteOpen = !updatesNoteOpen }
+        if (updatesNoteOpen) Text("While BITCOIN is on the screen the server tells this phone the moment a payment arrives or confirms, as Sparrow does. Nothing to press.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(12.dp)); Hairline(); Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -1091,7 +1095,7 @@ private fun BtcAddWallet() {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             TopBar(left = { BackButton("Back") { building = false; problem = null } })
             Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("New multisig wallet", style = Brand.headline, color = c.ink, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+                Text("Multisig: scan each KEY", style = Brand.headline, color = c.ink, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
                 problem?.let { Card { Text(it, style = Brand.body, color = c.danger) } }
                 Field("Name", name, { name = it }, hint = "Family vault")
                 Card {

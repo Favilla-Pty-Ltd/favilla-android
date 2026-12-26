@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -88,6 +89,18 @@ fun BtcScanner(prompt: String, onCancel: () -> Unit, onResult: (Scanned) -> Unit
                             if (denied) "Camera access is off. Turn it on for Favilla in Settings, then come back." else "Waiting for camera…",
                             style = Brand.body, color = c.grey, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp),
                         )
+                    }
+                }
+                // Corner marks: where the KEY's code should sit in the frame (as on iPhone).
+                androidx.compose.foundation.Canvas(Modifier.fillMaxSize().padding(18.dp)) {
+                    val leg = size.minDimension * 0.18f
+                    val stroke = 3.dp.toPx()
+                    val w = size.width; val h = size.height
+                    for ((x, y, dx, dy) in listOf(
+                        listOf(0f, 0f, 1f, 1f), listOf(w, 0f, -1f, 1f), listOf(w, h, -1f, -1f), listOf(0f, h, 1f, -1f),
+                    )) {
+                        drawLine(c.brass, androidx.compose.ui.geometry.Offset(x, y), androidx.compose.ui.geometry.Offset(x + dx * leg, y), stroke, StrokeCap.Round)
+                        drawLine(c.brass, androidx.compose.ui.geometry.Offset(x, y), androidx.compose.ui.geometry.Offset(x, y + dy * leg), stroke, StrokeCap.Round)
                     }
                 }
             }
