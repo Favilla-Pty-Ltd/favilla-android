@@ -242,12 +242,16 @@ fun FullPage(onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         // A whole page, not a box over a dimmed one: no dimming, so the status bar keeps the page's colour.
         val view = androidx.compose.ui.platform.LocalView.current
-        androidx.compose.runtime.SideEffect {
-            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
-                w.setDimAmount(0f)
-                // Dark icons on the light page, light on the dark one.
+        val dark = c.dark
+        androidx.compose.runtime.LaunchedEffect(dark) {
+            val w = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window ?: return@LaunchedEffect
+            w.setDimAmount(0f)
+            // Dark icons on the light page, light on the dark one. Set again shortly after, since the dialog
+            // sets its own bars as it arrives.
+            repeat(3) {
                 w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-                androidx.core.view.WindowCompat.getInsetsController(w, w.decorView).apply { isAppearanceLightStatusBars = !c.dark; isAppearanceLightNavigationBars = !c.dark }
+                androidx.core.view.WindowCompat.getInsetsController(w, w.decorView).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
+                kotlinx.coroutines.delay(250)
             }
         }
         Column(Modifier.fillMaxSize().background(c.bg), content = content)
