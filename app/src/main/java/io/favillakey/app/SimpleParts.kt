@@ -240,6 +240,11 @@ fun BackRound(label: String = "Back", onClick: () -> Unit) {
 fun FullPage(onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val c = Brand.c
     Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        // A whole page, not a box over a dimmed one: no dimming, so the status bar keeps the page's colour.
+        val view = androidx.compose.ui.platform.LocalView.current
+        androidx.compose.runtime.SideEffect {
+            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.setDimAmount(0f)
+        }
         Column(Modifier.fillMaxSize().background(c.bg), content = content)
     }
 }
