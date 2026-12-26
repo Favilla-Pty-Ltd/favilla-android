@@ -35,6 +35,17 @@ class KeyMenuTest {
     }
 
     /** The "On your KEY" strip (#164 section 4): the table in the issue, row for row. The same checks as the iPhone app's. */
+    @Test fun theVaultStrips() {
+        fun names(p: KeyMenu.Prompt) = KeyMenu.steps(p).map { it.name }
+        assertEquals(listOf("CHANGE ENTRY", "Hold ENTER"), names(KeyMenu.Prompt.ChangeEntry)); assertEquals(listOf("pencil", "enter"), KeyMenu.steps(KeyMenu.Prompt.ChangeEntry).map { it.icon })
+        assertEquals(listOf("NEW ENTRY", "Hold ENTER"), names(KeyMenu.Prompt.NewEntry)); assertEquals(listOf("plus", "enter"), KeyMenu.steps(KeyMenu.Prompt.NewEntry).map { it.icon })
+        assertEquals(listOf("SEALED FOLDER", "Press ENTER"), names(KeyMenu.Prompt.Folder)); assertEquals(null, KeyMenu.then(KeyMenu.Prompt.Folder))
+        assertEquals(listOf("VAULT", "PIN in"), names(KeyMenu.Prompt.Backup)); assertEquals("YOUR KEY NEEDS", KeyMenu.label(KeyMenu.Prompt.Backup)); assertEquals(null, KeyMenu.then(KeyMenu.Prompt.Backup))
+        assertEquals(listOf("Favilla button", "Its code"), names(KeyMenu.Prompt.Computer)); assertEquals("ON THE COMPUTER", KeyMenu.label(KeyMenu.Prompt.Computer))
+        assertEquals("check it shows example-bank.com", KeyMenu.then(KeyMenu.Prompt.ChangeEntry, "example-bank.com")); assertEquals("check the site it shows", KeyMenu.then(KeyMenu.Prompt.NewEntry))
+        assertEquals("On your KEY: CHANGE ENTRY, then Hold ENTER. Then check it shows a.com.", KeyMenu.spoken(KeyMenu.Prompt.ChangeEntry, "a.com"))
+    }
+
     @Test fun theStrip() {
         fun names(r: KeyMenu.Route, g: Boolean = true) = KeyMenu.steps(r, g).joinToString(">") { it.name }
         fun icons(r: KeyMenu.Route, g: Boolean = true) = KeyMenu.steps(r, g).joinToString(",") { it.icon }

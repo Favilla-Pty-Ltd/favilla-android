@@ -48,7 +48,9 @@ object Demo {
                 if (name == "vault-sheet") m.open = Accounts.page(accounts).logins.first { it.site == "cloud.example.io" }
                 if (name == "vault-tidy") m.dup = AppChannel.DupCount(4, 1, 0)
                 if (name == "vault-add") m.adding = true
-                if (name == "vault-change") { m.open = Accounts.page(accounts).logins.first { it.site == "cloud.example.io" }; m.changing = true }
+                if (name == "vault-websites") m.open = Accounts.page(accounts).logins.first()
+                if (name == "vault-folder-locked") m.folderShown = true
+                if (name == "vault-change" || name == "vault-change-key") { m.open = Accounts.page(accounts).logins.first { it.site == "cloud.example.io" }; m.changing = true }
                 if (name == "vault-asking") m.asking = "Hold ENTER on the KEY to save example.com"
                 m.vaultInfo = AppChannel.VaultInfo(0, ByteArray(32), 1797059400, 108, true, 0, "vault.favillakey.io")
                 if (name == "vault-backup") m.backupShown = true

@@ -56,6 +56,32 @@ object KeyMenu {
     /** Where a Bitcoin page sends someone on the KEY. */
     enum class Route { ScanPrivate, ScanXpub, MultiShare, MultiAdd, MultiCheck, ReceiveMultisig, ReceiveSingle, Sign }
 
+    /**
+     * VAULT (firmware issue #165): what a VAULT page shows of the KEY. Not a menu path: the page the KEY puts
+     * up and the press it waits for. The names are the app's own earlier words; the icons are stand-ins until
+     * the KEY has VAULT icons of its own.
+     */
+    enum class Prompt { ChangeEntry, NewEntry, Folder, Backup, Computer }
+
+    fun label(p: Prompt): String = when (p) { Prompt.Backup -> "YOUR KEY NEEDS"; Prompt.Computer -> "ON THE COMPUTER"; else -> "ON YOUR KEY" }
+    fun steps(p: Prompt): List<Step> = when (p) {
+        Prompt.ChangeEntry -> listOf(Step("CHANGE ENTRY", "pencil"), Step("Hold ENTER", "enter"))
+        Prompt.NewEntry -> listOf(Step("NEW ENTRY", "plus"), Step("Hold ENTER", "enter"))
+        Prompt.Folder -> listOf(Step("SEALED FOLDER", "lock"), Step("Press ENTER", "enter"))      // the KEY's page: SEALED FOLDER, Open it?
+        Prompt.Backup -> listOf(Step("VAULT", "modevault"), Step("PIN in", "pin"))
+        Prompt.Computer -> listOf(Step("Favilla button", "puzzle"), Step("Its code", "qr"))
+    }
+    /** What follows "Then", or null. [site] is the site the KEY's page should name. */
+    fun then(p: Prompt, site: String = ""): String? = when (p) {
+        Prompt.ChangeEntry, Prompt.NewEntry -> if (site.isEmpty()) "check the site it shows" else "check it shows $site"
+        else -> null
+    }
+    fun spoken(p: Prompt, site: String = ""): String {
+        val head = when (p) { Prompt.Computer -> "On the computer: "; Prompt.Backup -> "Your KEY needs: "; else -> "On your KEY: " }
+        val t = then(p, site)
+        return head + steps(p).joinToString(", then ") { it.name } + (if (t != null) ". Then $t" else "") + "."
+    }
+
     /** The steps, in the KEY's own order. The last one is where the KEY is left. */
     fun steps(r: Route, guided: Boolean = GUIDED): List<Step> {
         val btc = Step("Bitcoin", "bitcoin"); val wallets = Step("Wallets", "wallets"); val single = Step("Single-sig", "key")

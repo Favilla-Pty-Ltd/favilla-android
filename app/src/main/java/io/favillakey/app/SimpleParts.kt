@@ -122,6 +122,26 @@ fun menuDrawable(name: String): Int = when (name) {
     "down" -> R.drawable.menu_down
     "up" -> R.drawable.menu_up
     "alert" -> R.drawable.menu_alert
+    "modevault" -> R.drawable.mode_vault
+    "pencil" -> R.drawable.menu_pencil
+    "enter" -> R.drawable.menu_enter
+    "plus" -> R.drawable.menu_plus
+    "pin" -> R.drawable.menu_pin
+    "puzzle" -> R.drawable.menu_puzzle
+    "cloud" -> R.drawable.menu_cloud
+    "mic" -> R.drawable.menu_mic
+    "globe" -> R.drawable.menu_globe
+    "note" -> R.drawable.menu_note
+    "restore" -> R.drawable.menu_restore
+    "file" -> R.drawable.menu_file
+    "image" -> R.drawable.menu_image
+    "wand" -> R.drawable.menu_wand
+    "paste" -> R.drawable.menu_paste
+    "more" -> R.drawable.menu_more
+    "gear" -> R.drawable.menu_gear
+    "passkey" -> R.drawable.menu_passkey
+    "hand" -> R.drawable.menu_hand
+    "undo" -> R.drawable.menu_undo
     else -> R.drawable.menu_info
 }
 
@@ -132,17 +152,23 @@ fun MenuIcon(name: String, tint: Color, size: Dp = 26.dp, modifier: Modifier = M
 
 /** "ON YOUR KEY": where to go on the KEY, as the KEY's own icons and row names. */
 @Composable
-fun OnYourKey(route: KeyMenu.Route, batch: String = "0 to 99", receive: Long = 0) {
-    val steps = KeyMenu.steps(route)
-    val then = KeyMenu.then(route, batch, receive)
-    val spoken = KeyMenu.spoken(route, batch, receive)
+fun OnYourKey(route: KeyMenu.Route, batch: String = "0 to 99", receive: Long = 0) =
+    KeyStrip("ON YOUR KEY", KeyMenu.steps(route), KeyMenu.then(route, batch, receive), KeyMenu.spoken(route, batch, receive))
+
+/** VAULT's strips (firmware issue #165): the page the KEY shows and the press it waits for. */
+@Composable
+fun OnYourKey(prompt: KeyMenu.Prompt, site: String = "") =
+    KeyStrip(KeyMenu.label(prompt), KeyMenu.steps(prompt), KeyMenu.then(prompt, site), KeyMenu.spoken(prompt, site))
+
+@Composable
+private fun KeyStrip(label: String, steps: List<KeyMenu.Step>, then: String?, spoken: String) {
     val shape = RoundedCornerShape(16.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(Simple.stripGround).border(1.dp, Simple.stripEdge, shape)
             .padding(horizontal = 10.dp, vertical = 14.dp).clearAndSetSemantics { contentDescription = spoken },
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("ON YOUR KEY", style = Brand.font(13, FontWeight.SemiBold, 1.5), color = Simple.brass, modifier = Modifier.padding(start = 4.dp))
+        Text(label, style = Brand.font(13, FontWeight.SemiBold, 1.5), color = Simple.brass, modifier = Modifier.padding(start = 4.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             steps.forEachIndexed { i, s ->
                 if (i > 0) Box(Modifier.width(12.dp).height(52.dp), contentAlignment = Alignment.Center) { MenuIcon("right", Simple.stripGrey, 14.dp) }
@@ -194,6 +220,31 @@ enum class BtcInfo(val title: String, val points: List<Pair<String, String>>) {
     Updates("Updates", listOf(
         "bolt" to "Payments show at once while Favilla is open.",
         "clock" to "Closed, the phone decides when to check. It can be hours.")),
+    // VAULT (firmware issue #165)
+    Score("Your score", listOf(
+        "shield" to "Strong: long, used once, and in no known breach.",
+        "passkey" to "A code or a passkey on a login lifts it.",
+        "refresh" to "The breach check sends 5 characters of a hash. Never a password.")),
+    Spare("The spare copy", listOf(
+        "clock" to "The KEY keeps the old password in case the site refuses the new one.",
+        "checkcircle" to "Signed in with the new one? Open the login and tap The new one works.",
+        "undo" to "To go back, open the login and choose the old copy.")),
+    Computer("On a computer", listOf(
+        "puzzle" to "Open the Favilla button in your browser. It shows a code.",
+        "scan" to "Scan it here. Both show the same six digits.",
+        "enter" to "The KEY shows the site. ENTER there sends it.")),
+    Pairing("Pairing a browser", listOf(
+        "monitor" to "A paired browser is one you set up yourself.",
+        "alert" to "A web page can draw a code that looks the same.",
+        "hand" to "Not sure? Stop. Nothing is sent.")),
+    Folder("Sealed folder", listOf(
+        "lock" to "Files are kept encrypted on this phone. It holds no key.",
+        "modevault" to "Your KEY opens the folder each time, in VAULT with its PIN in.",
+        "clock" to "It locks when you leave, and after 5 minutes.")),
+    Backup("Backup", listOf(
+        "cloud" to "The KEY seals its passkeys and passwords and sends them through this phone.",
+        "lock" to "This phone and the relay see only sealed data.",
+        "restore" to "Restore puts a backup back on a KEY set up from the same words.")),
 }
 
 /** The (i) sheet: it rises from the foot of the page over a dimmed page. */
@@ -337,5 +388,53 @@ fun CornerMarks(modifier: Modifier = Modifier) {
         p.moveTo(w, h - arm); p.lineTo(w, h - r); p.quadraticTo(w, h, w - r, h); p.lineTo(w - arm, h)
         p.moveTo(arm, h); p.lineTo(r, h); p.quadraticTo(0f, h, 0f, h - r); p.lineTo(0f, h - arm)
         drawPath(p, Simple.brass, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
+    }
+}
+
+
+/** The KEY's step as a page of its own (firmware issue #165): what the KEY shows, that the app is waiting,
+ *  and the one line that stays in plain view. */
+@Composable
+fun KeyWait(prompt: KeyMenu.Prompt, site: String = "", asking: String? = null) {
+    val c = Brand.c
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OnYourKey(prompt, site)
+        AskingCard(if (asking.isNullOrEmpty()) "Waiting for your KEY" else asking)
+        Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MenuIcon("eye", c.brass, 18.dp)
+            Text("Nothing changes until you hold ENTER", style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
+        }
+    }
+}
+
+/** A warning that stays in plain view: what is wrong, in a line. */
+@Composable
+fun WarnCard(title: String, text: String? = null) {
+    val c = Brand.c
+    val shape = RoundedCornerShape(16.dp)
+    Row(Modifier.fillMaxWidth().clip(shape).background(c.card).border(1.dp, c.danger.copy(alpha = 0.5f), shape).padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        MenuIcon("alert", c.danger, 20.dp, Modifier.padding(top = 2.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = Brand.font(17, FontWeight.SemiBold), color = c.danger)
+            if (text != null) Text(text, style = Brand.font(14), color = c.ink)
+        }
+    }
+}
+
+/** A sheet that rises from the foot of the page, for a short list of choices. */
+@Composable
+fun FootSheet(title: String, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val c = Brand.c
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().clickable(onClick = onClose), contentAlignment = Alignment.BottomCenter) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(c.card)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}.padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(title, style = Brand.font(22, FontWeight.Bold), color = c.ink, modifier = Modifier.padding(bottom = 8.dp))
+                content()
+            }
+        }
     }
 }

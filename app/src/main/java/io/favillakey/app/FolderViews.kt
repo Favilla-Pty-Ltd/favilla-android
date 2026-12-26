@@ -47,20 +47,32 @@ fun FolderScreen(m: AppModel) {
     val v = viewing
     if (v != null) { FileView(m, v) { viewing = null }; return }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
-        Row(Modifier.padding(vertical = 14.dp)) {
-            Text("Close", style = Brand.font(15, FontWeight.SemiBold), color = c.brass,
-                modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50)).clickable { m.closeFolder() }.padding(horizontal = 18.dp, vertical = 12.dp))
+    // The simpler page (firmware issue #165): the longer words are behind the (i).
+    var info by remember { mutableStateOf<BtcInfo?>(null) }
+    info?.let { InfoSheet(it) { info = null } }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            BackRound("Back to the Vault") { m.closeFolder() }
+            Spacer(Modifier.weight(1f))
+            if (folder.phase != FolderStore.Phase.OPEN) InfoButton("About the sealed folder") { info = BtcInfo.Folder }
         }
-        Text("Sealed folder", style = Brand.headline, color = c.ink)
+        Text("Sealed folder", style = Simple.title, color = c.ink)
+        Spacer(Modifier.height(12.dp))
         when (folder.phase) {
-            FolderStore.Phase.ABSENT -> {
-                Text("A place in VAULT for files, PDFs and photos, kept encrypted on this phone. The phone holds no key: your KEY opens the folder with its PIN and one ENTER. Files you add stay encrypted even when the folder is locked.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp, bottom = 18.dp))
-                BrandButton(if (m.busy) "ASKING THE KEY" else "MAKE THE FOLDER WITH THE KEY", enabled = !m.busy) { m.folderUnlock() }
-            }
-            FolderStore.Phase.LOCKED -> {
-                Text("Locked. ${folder.sealedCount} sealed file${if (folder.sealedCount == 1) "" else "s"} on this phone (${sizeText(folder.sealedBytes)}). Open it with your KEY to see them.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp, bottom = 18.dp))
-                BrandButton(if (m.busy) "ASKING THE KEY" else "OPEN WITH THE KEY", enabled = !m.busy) { m.folderUnlock() }
+            FolderStore.Phase.ABSENT, FolderStore.Phase.LOCKED -> {
+                val absent = folder.phase == FolderStore.Phase.ABSENT
+                val shape = RoundedCornerShape(16.dp)
+                Row(Modifier.fillMaxWidth().clip(shape).background(c.card).border(1.dp, c.line, shape).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(c.bg), contentAlignment = Alignment.Center) { MenuIcon("lock", c.brass, 24.dp) }
+                    Column(Modifier.weight(1f)) {
+                        Text(if (absent) "No folder yet" else "Locked", style = Brand.font(17, FontWeight.SemiBold), color = c.ink)
+                        Text(if (absent) "Your KEY makes it" else "${folder.sealedCount} file${if (folder.sealedCount == 1) "" else "s"}, ${sizeText(folder.sealedBytes)}", style = Brand.font(14), color = c.grey)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                BrandButton(if (m.busy) "ASKING THE KEY" else if (absent) "MAKE THE FOLDER" else "OPEN WITH THE KEY", enabled = !m.busy) { m.folderUnlock() }
+                Spacer(Modifier.height(12.dp))
+                OnYourKey(io.favillakey.protocol.KeyMenu.Prompt.Folder)
                 if (m.pendingShare != null) Text("A file is waiting to be sealed. It is added once the folder opens.", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 12.dp))
             }
             FolderStore.Phase.OPEN -> FolderOpen(m) { viewing = it }

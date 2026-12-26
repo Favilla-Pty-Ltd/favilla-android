@@ -47,6 +47,8 @@ fun BtcScanner(
      *  the KEY, the camera with its corner marks, one short line, and the longer words behind the (i). */
     title: String = "Scan", route: io.favillakey.protocol.KeyMenu.Route? = null, batch: String = "0 to 99",
     info: BtcInfo? = null, bar: Pair<Int, Int>? = null, startInfo: Boolean = false,
+    /** A strip that is not a KEY menu path (the browser link, firmware issue #165). */
+    keyPrompt: io.favillakey.protocol.KeyMenu.Prompt? = null,
     onResult: (Scanned) -> Unit,
 ) {
     val c = Brand.c
@@ -70,6 +72,7 @@ fun BtcScanner(
             if (bar != null) StepBar(bar.second, bar.first)
             Text(title, style = Simple.title, color = c.ink)
             if (route != null) OnYourKey(route, batch)
+            if (keyPrompt != null) OnYourKey(keyPrompt)
             Box(
                 Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(16.dp)).background(c.card),
                 contentAlignment = Alignment.Center,

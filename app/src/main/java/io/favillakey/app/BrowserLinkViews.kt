@@ -57,10 +57,7 @@ object BrowserLinkSample {
 @Composable
 private fun CloseRow(label: String, onClick: () -> Unit) {
     val c = Brand.c
-    Row(Modifier.padding(vertical = 14.dp)) {
-        Text(label, style = Brand.font(15, FontWeight.SemiBold), color = c.brass,
-            modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50)).clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 12.dp))
-    }
+    Row(Modifier.padding(vertical = 14.dp)) { BackRound(label, onClick) }
 }
 
 /** VAULT > Computers > Sign in on a computer. */
@@ -73,14 +70,16 @@ fun BrowserLinkScreen(m: AppModel) {
     if (refused != null) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
             CloseRow("Close") { m.closeLink() }
-            Text("QR not taken", style = Brand.headline, color = c.ink)
+            Text("Code not taken", style = Simple.title, color = c.ink)
             Text(refused, style = Brand.body, color = c.grey, modifier = Modifier.padding(top = 12.dp, bottom = 24.dp))
             BrandButton("SCAN AGAIN") { m.linkAgain() }
         }
         return
     }
+    // The simpler page (firmware issue #165): step 1 of 3.
     BtcScanner(
-        prompt = "On the computer: the Favilla button in the browser's toolbar, then Sign up with my KEY. Scan the QR code it shows. It works once and runs out after 2 minutes.",
+        prompt = "Point this phone at the code.", title = "Scan the browser's code", info = BtcInfo.Computer, bar = 1 to 3,
+        keyPrompt = io.favillakey.protocol.KeyMenu.Prompt.Computer,
         onCancel = { m.closeLink() },
         onResult = { s -> m.linkScanned((s as? Scanned.Text)?.text) },
     )
@@ -125,7 +124,9 @@ fun BrowserLinkRun(m: AppModel, job: BrowserLinkJob) {
             Text("This one is kept and the new QR was not taken. Finish or close this one, then scan the new QR.", style = Brand.body, color = c.grey, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
             BrandButton("OK", filled = false) { m.linkKept = false }
         }
-        Text(headline, style = Brand.headline, color = if (warning) c.danger else c.ink)
+        // Where the run is, of three: scan, the KEY, the browser.
+        if (!warning) StepBar(3, when (phase) { is BrowserLinkJob.Phase.Sending, is BrowserLinkJob.Phase.Sent, is BrowserLinkJob.Phase.Filled, is BrowserLinkJob.Phase.NotHeard, is BrowserLinkJob.Phase.Ended -> 3; else -> 2 })
+        Text(headline, style = Simple.title, color = if (warning) c.danger else c.ink)
         Card {
             SectionLabel(what, color = c.grey)
             // A long host name is set smaller so it is not broken inside its last part: it is what the owner checks against the KEY.
@@ -144,12 +145,9 @@ fun BrowserLinkRun(m: AppModel, job: BrowserLinkJob) {
             } else {
                 // A browser key this phone does not know, or a saved password asked for by a browser not paired yet:
                 // a warning, with the safe choice first and the way on behind typing the popup's code.
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.5.dp, c.danger, RoundedCornerShape(16.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (job.op == BrowserLink.OP_FILL) "It is asking for a saved password" else if (job.paged) "It can ask for a saved password" else "This QR is not from a paired browser", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
-                    Text("A web page can draw a QR that looks like Favilla's, but it cannot sign one as a browser you have paired. If you did not just open this QR from the Favilla button in the toolbar of a browser you are setting up, stop.", style = Brand.body, color = c.ink)
-                    val names = BrowserStore.browsers.joinToString(", ") { it.name }
-                    Text("Paired on this phone: " + names.ifEmpty { "none yet" } + ".", style = Brand.small, color = c.grey)
-                }
+                // In plain view: the warning in two lines, STOP first.
+                WarnCard(if (job.op == BrowserLink.OP_FILL) "It asks for a saved password" else if (job.paged) "It can ask for a saved password" else "This code is not from a paired browser",
+                    "Go on only if you opened this code yourself, from the Favilla button in your own browser.")
                 BrandButton("STOP") { job.refuse() }
                 var typed by remember { mutableStateOf("") }
                 val digits = typed.filter { it in '0'..'9' }
@@ -214,9 +212,13 @@ fun BrowserLinkRun(m: AppModel, job: BrowserLinkJob) {
                     BrowserLink.OP_FILL -> "Check the site on the KEY, press ENTER"
                     else -> "Check the site on the KEY, hold ENTER"
                 }
-                Column {
-                    for ((i, t) in listOf("The browser shows the same code", "Connected to your KEY", third, "Sent to the browser, encrypted", "The browser fills the page").withIndex())
-                        StepRow(t, if (i < cur) StepState.Done else if (i == cur) StepState.Doing else StepState.Waiting)
+                if (phase is BrowserLinkJob.Phase.OnKey) {
+                    if (job.op == BrowserLink.OP_CHANGE) OnYourKey(io.favillakey.protocol.KeyMenu.Prompt.ChangeEntry, f.site)
+                    else if (job.op != BrowserLink.OP_FILL) OnYourKey(io.favillakey.protocol.KeyMenu.Prompt.NewEntry, f.site)
+                    Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MenuIcon("alert", c.danger, 18.dp)
+                        Text("Different digits? Stop. Do not press ENTER.", style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
+                    }
                 }
                 when (phase) {
                     is BrowserLinkJob.Phase.Connecting -> Text("Keep the KEY on, in VAULT mode with its VAULT PIN in, and near this phone. The browser is waiting and shows the code.", style = Brand.small, color = c.grey)
@@ -249,11 +251,11 @@ private fun CodeCard(job: BrowserLinkJob) {
     val c = Brand.c
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.dp, c.brass.copy(alpha = 0.5f), RoundedCornerShape(16.dp)).padding(16.dp)) {
         SectionLabel("Code", color = c.grey)
-        Text(job.code.take(3) + " " + job.code.takeLast(3), style = Brand.font(30, FontWeight.Bold), color = c.brass, modifier = Modifier.padding(top = 4.dp))
+        Text(job.code.take(3) + " " + job.code.takeLast(3), style = Brand.font(34, FontWeight.Bold), color = c.brass, modifier = Modifier.padding(top = 4.dp))
         Text(
             if (job.helloTook == false) "The browser could not be reached to show its code."
-            else "The browser's popup shows the same six digits. If it shows others, close this and do not press ENTER on the KEY.",
-            style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp),
+            else "The browser shows the same six digits",
+            style = Brand.font(15, FontWeight.SemiBold), color = c.ink, modifier = Modifier.padding(top = 4.dp),
         )
     }
 }
