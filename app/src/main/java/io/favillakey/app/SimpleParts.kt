@@ -243,7 +243,10 @@ fun FullPage(onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
         // A whole page, not a box over a dimmed one: no dimming, so the status bar keeps the page's colour.
         val view = androidx.compose.ui.platform.LocalView.current
         androidx.compose.runtime.SideEffect {
-            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.setDimAmount(0f)
+            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
+                w.setDimAmount(0f)
+                androidx.core.view.WindowCompat.getInsetsController(w, view).isAppearanceLightStatusBars = !c.dark   // dark icons on the light page
+            }
         }
         Column(Modifier.fillMaxSize().background(c.bg), content = content)
     }
