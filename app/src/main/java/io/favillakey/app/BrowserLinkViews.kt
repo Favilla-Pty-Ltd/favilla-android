@@ -138,8 +138,7 @@ fun BrowserLinkRun(m: AppModel, job: BrowserLinkJob) {
             if (!warning) {
                 // The first browser: said plainly, the code shown, the owner says the two match.
                 CodeCard(job)
-                Text("This phone has not seen this browser before. Pairing lets it answer this browser's QR codes without asking again.", style = Brand.body, color = c.ink)
-                Text("Only pair from a QR you opened yourself from the Favilla button in the browser's toolbar. A web page can draw a QR that looks the same.", style = Brand.small, color = c.grey)
+                Text("First time with this browser. Pair it only if you opened this code yourself, from the Favilla button in your own browser.", style = Brand.font(15), color = c.ink)
                 BrandButton("THE CODES MATCH: PAIR") { job.pairAndGo() }
                 BrandButton("THEY DON'T MATCH", filled = false) { job.refuse() }
             } else {

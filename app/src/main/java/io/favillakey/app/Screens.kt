@@ -166,7 +166,7 @@ fun VaultScreen(m: AppModel) {
                 val files = m.folder.sealedCount
                 QuickTile("lock", "Sealed folder", when (m.folder.phase) { FolderStore.Phase.ABSENT -> "Empty"; FolderStore.Phase.OPEN -> "Open"; else -> if (files == 1) "1 file" else "$files files" }, Modifier.weight(1f)) { m.openFolder() }
                 val i = m.vaultInfo
-                QuickTile("cloud", "Backup", if (i == null) "Open" else dateText(i.lastBackup) ?: "Never", Modifier.weight(1f)) { m.openBackup() }
+                QuickTile("cloud", "Backup", if (i == null) "Open" else if (i.lastBackup <= 0) "Never" else SimpleDateFormat("d MMM", Locale.forLanguageTag("en-AU")).format(Date(i.lastBackup * 1000)), Modifier.weight(1f)) { m.openBackup() }
                 val n = BrowserStore.browsers.size
                 QuickTile("monitor", "Computers", if (n == 0) "None yet" else "$n paired", Modifier.weight(1f)) { m.error = null; m.notice = null; m.browsersShown = true }
             }
