@@ -751,6 +751,11 @@ private fun ReceiveTab(d: Descriptor?, v: WalletView?) {
             address?.let { addr -> SmallButton("Copy address") { clip.setText(AnnotatedString(addr)) } }
             if (d?.isVault != true) LinkText("All addresses") { showingAll = true }
         }
+        // How to check it on the KEY: a multisig is scanned there, a single-sig is compared by its number (issue #164).
+        if (d != null && address != null) KeyMenu.receiveCheck(d.isMultisig, index)?.let {
+            Spacer(Modifier.height(10.dp))
+            Text(it, style = Brand.small, color = c.grey)
+        }
         if (d?.isVault == true) {
             Spacer(Modifier.height(10.dp))
             Text("Pay this address once. A quantum vault is opened a single time.", style = Brand.small, color = c.brass)

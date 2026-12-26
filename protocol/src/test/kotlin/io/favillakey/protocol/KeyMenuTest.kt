@@ -1,6 +1,8 @@
 package io.favillakey.protocol
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -18,6 +20,18 @@ class KeyMenuTest {
         assertEquals("Bitcoin > Wallets > Join a multisig", KeyMenu.path(false, KeyMenu.Row.Share))
         assertEquals("Bitcoin > Wallets > Import multisig", KeyMenu.path(false, KeyMenu.Row.Add))
         assertEquals("Bitcoin > Wallets > Single-sig > Export watch-only", KeyMenu.path(false, KeyMenu.Row.Watch))
+    }
+
+    /** #164 section 4: the app's Address 6 is the KEY's Receive #5. The same checks as the iPhone app's. */
+    @Test fun checkingAReceiveAddress() {
+        val single = KeyMenu.receiveCheck(false, 5) ?: ""
+        assertTrue(single.contains("Receive #5") && single.contains("Address 6") && !single.contains("Verify address"))
+        assertTrue(single.contains("On the KEY: Bitcoin > Receive (then Single-sig, if it asks)"))
+        assertTrue((KeyMenu.receiveCheck(false, 0) ?: "").contains("Address 1 here is Receive #0 there"))
+        assertNotNull(KeyMenu.receiveCheck(false, 99)); assertNull(KeyMenu.receiveCheck(false, 100))
+        val multi = KeyMenu.receiveCheck(true, 5) ?: ""
+        assertTrue(multi.contains("On the KEY: Bitcoin > Receive > Verify address, then scan this code") && multi.contains("Yours: Receive #5"))
+        assertNotNull(KeyMenu.receiveCheck(true, 250))
     }
 
     @Test fun noRowIsCalledExportCosignerKey() {

@@ -31,6 +31,20 @@ object KeyMenu {
     /** Unchanged by #163. */
     const val SEND_ADDRESSES = "Bitcoin > Wallets > Single-sig > Send addresses"
 
+    /** The last single-sig receive address the KEY's own Receive page goes to (Receive #99). */
+    const val LAST_RECEIVE_ON_KEY = 99L
+
+    /** How to check a receive address on the KEY (firmware issue #164 section 4, 26 Dec 2026).
+     *  [index] is the wallet's own, from 0: the app shows it as "Address index+1", the KEY as
+     *  "Receive #index". Receive > Verify address is for a multisig only: the KEY has that row only
+     *  once a multisig wallet is added, and it refuses a single-sig address. Null where the KEY
+     *  cannot show the address. The same words as the iPhone app's KeyMenu.receiveCheck. */
+    fun receiveCheck(multisig: Boolean, index: Long): String? {
+        if (multisig) return "Before a large payment, check this address on your KEY. On the KEY: Bitcoin > Receive > Verify address, then scan this code. The KEY should say Yours: Receive #$index."
+        if (index > LAST_RECEIVE_ON_KEY) return null
+        return "Before a large payment, check this address on your KEY. On the KEY: Bitcoin > Receive (then Single-sig, if it asks). Move to Receive #$index and compare it with this address. The KEY counts from 0, so Address ${index + 1} here is Receive #$index there."
+    }
+
     fun path(guided: Boolean, row: Row): String = when (row) {
         Row.Share -> if (guided) "Bitcoin > Wallets > Set up multisig > 1 Share this KEY" else "Bitcoin > Wallets > Join a multisig"
         Row.Add -> if (guided) "Bitcoin > Wallets > Set up multisig > 2 Add the wallet" else "Bitcoin > Wallets > Import multisig"
