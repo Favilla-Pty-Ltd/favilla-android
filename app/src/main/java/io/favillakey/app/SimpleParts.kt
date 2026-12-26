@@ -245,7 +245,9 @@ fun FullPage(onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
         androidx.compose.runtime.SideEffect {
             (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
                 w.setDimAmount(0f)
-                androidx.core.view.WindowCompat.getInsetsController(w, view).isAppearanceLightStatusBars = !c.dark   // dark icons on the light page
+                // Dark icons on the light page, light on the dark one.
+                w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                androidx.core.view.WindowCompat.getInsetsController(w, w.decorView).apply { isAppearanceLightStatusBars = !c.dark; isAppearanceLightNavigationBars = !c.dark }
             }
         }
         Column(Modifier.fillMaxSize().background(c.bg), content = content)
