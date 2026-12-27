@@ -240,7 +240,7 @@ class BleLink(private val ctx: Context, private val log: (String) -> Unit = {}) 
             while (true) {
                 val b = await<Ev.Bond>(60_000, "The phone's Bluetooth pairing wasn't finished in time. Open Pair a phone on the KEY and try again.")
                 if (b.state == BluetoothDevice.BOND_BONDED) break
-                if (b.state == BluetoothDevice.BOND_NONE) throw KeyFailure("The phone's Bluetooth pairing was refused or cancelled. On the KEY: Settings > Network > Pair a phone, then try again.")
+                if (b.state == BluetoothDevice.BOND_NONE) throw KeyFailure("The phone's Bluetooth pairing was refused or cancelled. On the KEY: ${io.favillakey.protocol.KeyMenu.pairAPhone()}, then try again.")
             }
             mark("the phone is paired with the KEY")
             delay(600)       // let the stack settle (it may read the services again) before subscribing

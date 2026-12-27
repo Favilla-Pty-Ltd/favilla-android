@@ -422,7 +422,7 @@ class KeyPairing(private val wire: KeyWire, private val pairing: Pairing = Pairi
 
     companion object {
         fun pairStatusText(s: Int): String = when (s) {
-            0x0A -> "Pair a phone isn't open on the KEY. On the KEY: Settings > Network > Pair a phone, then try again."
+            0x0A -> "Pair a phone isn't open on the KEY. On the KEY: ${KeyMenu.pairAPhone()}, then try again."
             0x06 -> "This pairing window has been used. Close Pair a phone on the KEY, open it again, then try again."
             else -> AppChannel.statusText(s)
         }

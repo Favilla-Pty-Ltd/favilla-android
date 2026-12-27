@@ -91,6 +91,15 @@ fun menuDrawable(name: String): Int = when (name) {
     "keyring" -> R.drawable.btc_key_ring
     "vault" -> R.drawable.btc_vault
     "sign" -> R.drawable.menu_sign
+    // The KEY's own VAULT and Phones icons (firmware issue #168, docs/brand/menu).
+    "phone" -> R.drawable.menu_phone
+    "password" -> R.drawable.menu_password
+    "code" -> R.drawable.menu_code
+    "backup" -> R.drawable.menu_backup
+    "bluetooth" -> R.drawable.menu_bluetooth
+    "browser" -> R.drawable.menu_browser
+    "user" -> R.drawable.menu_user
+    "limit" -> R.drawable.menu_limit
     "wallets" -> R.drawable.menu_wallets
     "verify" -> R.drawable.menu_verify
     "scan" -> R.drawable.menu_scan

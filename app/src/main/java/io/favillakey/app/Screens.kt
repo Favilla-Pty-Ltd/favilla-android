@@ -77,7 +77,7 @@ fun PairScreen(m: AppModel) {
                 }
                 else -> {
                     Text(if (m.paired) "Pair this phone with your KEY again." else "Your KEY isn't paired with this phone.", style = Brand.font(18, FontWeight.SemiBold), color = c.ink)
-                    Text("On the KEY: Settings > Network > Pair a phone, then tap your KEY below. If the phone asks for a number, check it against the one the KEY shows.", style = Brand.body, color = c.grey, modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
+                    Text("On the KEY: ${KeyMenu.pairAPhone()}, then tap your KEY below. If the phone asks for a number, check it against the one the KEY shows.", style = Brand.body, color = c.grey, modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
                     m.pairError?.let { Text(it, style = Brand.small, color = c.danger, modifier = Modifier.padding(bottom = 12.dp)) }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 10.dp)) {
                         Spinner(20.dp)
@@ -174,7 +174,7 @@ fun VaultScreen(m: AppModel) {
                 val files = m.folder.sealedCount
                 QuickTile("lock", "Sealed folder", when (m.folder.phase) { FolderStore.Phase.ABSENT -> "Empty"; FolderStore.Phase.OPEN -> "Open"; else -> if (files == 1) "1 file" else "$files files" }, Modifier.weight(1f)) { m.openFolder() }
                 val i = m.vaultInfo
-                QuickTile("cloud", "Backup", if (i == null) "Open" else if (i.lastBackup <= 0) "Never" else SimpleDateFormat("d MMM", Locale.forLanguageTag("en-AU")).format(Date(i.lastBackup * 1000)), Modifier.weight(1f)) { m.openBackup() }
+                QuickTile("backup", "Backup", if (i == null) "Open" else if (i.lastBackup <= 0) "Never" else SimpleDateFormat("d MMM", Locale.forLanguageTag("en-AU")).format(Date(i.lastBackup * 1000)), Modifier.weight(1f)) { m.openBackup() }
                 val n = BrowserStore.browsers.size
                 QuickTile("monitor", "Computers", if (n == 0) "None yet" else "$n paired", Modifier.weight(1f)) { m.error = null; m.notice = null; m.browsersShown = true }
             }
@@ -597,9 +597,9 @@ fun AccountPage(m: AppModel, r: Accounts.Row) {
             // Something to fix: Change password moves above the rest, with a red edge, and says which.
             if (urgent) { LoginGroup(urgent = true) { LoginRow("alert", "Change password", state, subColor = c.danger) { change() } }; Spacer(Modifier.height(14.dp)) }
             LoginGroup {
-                if (h?.hasCode == true) LoginRow("pin", "Get sign-in code", "From the KEY. Copied for 2 minutes", enabled = !m.busy) { m.copyCode(e) }
-                else LoginRow("pin", "Add a sign-in code", "For sites with two-factor") { m.loginSub = "code" }
-                if (!urgent) { Hairline(); LoginRow("key", "Change password", state, subColor = if (state == "Strong") c.good else c.grey) { change() } }
+                if (h?.hasCode == true) LoginRow("code", "Get sign-in code", "From the KEY. Copied for 2 minutes", enabled = !m.busy) { m.copyCode(e) }
+                else LoginRow("code", "Add a sign-in code", "For sites with two-factor") { m.loginSub = "code" }
+                if (!urgent) { Hairline(); LoginRow("password", "Change password", state, subColor = if (state == "Strong") c.good else c.grey) { change() } }
                 Hairline()
                 LoginRow("shield", "Check for breaches", KeyMenu.Login.breachState(h?.breached == true, h?.checked == true),
                     subColor = if (h?.breached == true) c.danger else if (h?.checked == true) c.good else c.grey, enabled = !m.busy) { m.checkBreaches() }

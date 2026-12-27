@@ -68,7 +68,7 @@ class KeyMenuTest {
     }
 
     @Test fun noRowIsCalledExportCosignerKey() {
-        val all = listOf(KeyMenu.shareThisKey, KeyMenu.addTheWallet, KeyMenu.watchOnlyKey, KeyMenu.SEND_ADDRESSES)
+        val all = listOf(KeyMenu.shareThisKey, KeyMenu.addTheWallet, KeyMenu.watchOnlyKey, KeyMenu.sendAddresses())
         assertTrue(all.none { it.lowercase().contains("cosigner") })
         assertTrue(KeyMenu.GUIDED && KeyMenu.shareThisKey.endsWith("1 Share this KEY"))
     }
@@ -90,5 +90,29 @@ class KeyMenuTest {
         assertEquals("https://example.com/.well-known/change-password", C.wellKnown("example.com")); assertEquals("https://example.com/", C.site("example.com"))
         assertEquals("https://example.com/.well-known/resource-that-should-not-exist-whose-status-code-should-not-be-200", C.madeUp("example.com"))
         assertEquals(true, C.served(200, 404)); assertEquals(false, C.served(200, 200)); assertEquals(false, C.served(404, 404)); assertEquals(false, C.served(200, null)); assertEquals(false, C.served(null, 404))
+    }
+
+    /** KEY drop 11iu (firmware issue #168): the table in the issue, row for row. Off until the owner has flashed it. */
+    @Test fun drop11iu() {
+        assertEquals(false, KeyMenu.IU11)
+        fun names(r: KeyMenu.Route, iu: Boolean, guided: Boolean = true) = KeyMenu.steps(r, guided, iu).map { it.name }
+        fun icons(r: KeyMenu.Route) = KeyMenu.steps(r, true, true).map { it.icon }
+        assertEquals(listOf("Bitcoin", "Wallets", "Connect the app", "Addresses only"), names(KeyMenu.Route.ScanPrivate, true)); assertEquals(listOf("bitcoin", "wallets", "phone", "keyshield"), icons(KeyMenu.Route.ScanPrivate))
+        assertEquals(listOf("Bitcoin", "Wallets", "Connect the app", "Watch-only key"), names(KeyMenu.Route.ScanXpub, true)); assertEquals(listOf("bitcoin", "wallets", "phone", "eye"), icons(KeyMenu.Route.ScanXpub))
+        assertEquals(listOf("Bitcoin", "Receive", "Check an address"), names(KeyMenu.Route.ReceiveMultisig, true)); assertEquals(listOf("bitcoin", "receive", "verify"), icons(KeyMenu.Route.ReceiveMultisig))
+        // Single-sig gets the same strip as multisig: the KEY scans the address.
+        assertEquals(names(KeyMenu.Route.ReceiveMultisig, true), names(KeyMenu.Route.ReceiveSingle, true))
+        assertEquals("scan this address", KeyMenu.then(KeyMenu.Route.ReceiveSingle, receive = 5, iu11 = true)); assertEquals("find Receive #5 and compare", KeyMenu.then(KeyMenu.Route.ReceiveSingle, receive = 5, iu11 = false))
+        // Set up multisig is unchanged; without #163 its check is the renamed row.
+        assertEquals(names(KeyMenu.Route.MultiShare, false), names(KeyMenu.Route.MultiShare, true)); assertEquals(names(KeyMenu.Route.MultiCheck, false), names(KeyMenu.Route.MultiCheck, true))
+        assertEquals(listOf("Bitcoin", "Receive", "Check an address"), names(KeyMenu.Route.MultiCheck, true, guided = false))
+        // Before 11iu nothing moves.
+        assertEquals(listOf("Bitcoin", "Wallets", "Single-sig", "Send addresses"), names(KeyMenu.Route.ScanPrivate, false)); assertEquals(listOf("Bitcoin", "Receive"), names(KeyMenu.Route.ReceiveSingle, false))
+        assertEquals("Settings > Phones > Pair a phone", KeyMenu.pairAPhone(true)); assertEquals("Settings > Network > Pair a phone", KeyMenu.pairAPhone(false))
+        assertEquals("Settings > Phones > Forget phones", KeyMenu.forgetPhones(true)); assertEquals("Settings > Bluetooth > Forget phones", KeyMenu.forgetPhones(false))
+        assertEquals("Bitcoin > Wallets > Connect the app > Addresses only", KeyMenu.sendAddresses(true)); assertEquals("Bitcoin > Wallets > Single-sig > Send addresses", KeyMenu.sendAddresses(false))
+        val line = "Before a large payment, check this address on your KEY. On the KEY: Bitcoin > Receive > Check an address, then scan this code. The KEY should show It matches and receive address #5 of this wallet. If it shows Not found, do not send to it."
+        assertEquals(line, KeyMenu.receiveCheck(false, 5, true)); assertEquals(line, KeyMenu.receiveCheck(true, 5, true))
+        assertEquals(null, KeyMenu.receiveCheck(false, 1000, true)); assertEquals(999L, KeyMenu.lastReceiveOnKey(true)); assertEquals(99L, KeyMenu.lastReceiveOnKey(false))
     }
 }

@@ -691,9 +691,9 @@ object AppChannel {
         0x06 -> "Your KEY is busy with another request. Finish it on the KEY, then try again."
         0x07 -> "The KEY couldn't read the request."
         0x08 -> "This app isn't paired with the KEY any more. Pair it again in the Favilla app."
-        0x0A -> "The KEY doesn't know this phone. On the KEY: Settings > Network > Pair a phone, then PAIR THE APP in Favilla."
+        0x0A -> "The KEY doesn't know this phone. On the KEY: ${KeyMenu.pairAPhone()}, then PAIR THE APP in Favilla."
         0x0B -> "Pairing was refused on the KEY."
-        0x0C -> "The KEY already has 4 apps paired. Forget phones on the KEY (Settings > Bluetooth), then pair again."
+        0x0C -> "The KEY already has 4 apps paired. On the KEY: ${KeyMenu.forgetPhones()}, then pair again."
         0x0E -> "The KEY couldn't save the pairing. Try again."
         else -> "The KEY refused the request (status 0x%02X).".format(s)
     }

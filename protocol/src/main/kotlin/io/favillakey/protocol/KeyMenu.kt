@@ -20,6 +20,22 @@ package io.favillakey.protocol
 object KeyMenu {
     const val GUIDED = true
 
+    /**
+     * KEY drop 11iu (firmware issue #168, 27 Dec 2026): Settings > Phones, Receive > Check an address (any wallet,
+     * single-sig too), Wallets > Connect the app > Addresses only / Watch-only key. False: the names KEYs have
+     * before it. Turn it on only once the owner says 11iu is on his KEY, and never let a build with it on reach
+     * anyone whose KEY has the other menus. The same switch as `KeyMenu.connect` in the iPhone app.
+     */
+    const val IU11 = false
+
+    /** Where the KEY pairs a phone, forgets phones, and how far Check an address looks. */
+    fun pairAPhone(iu11: Boolean = IU11): String = if (iu11) "Settings > Phones > Pair a phone" else "Settings > Network > Pair a phone"
+    fun forgetPhones(iu11: Boolean = IU11): String = if (iu11) "Settings > Phones > Forget phones" else "Settings > Bluetooth > Forget phones"
+    /** The KEY's Check an address looks through the first 1000 addresses of each wallet (index 0 to 999). */
+    const val LAST_CHECKED_ON_KEY = 999L
+    /** The last receive address of a single-sig wallet the app can send someone to the KEY to check. */
+    fun lastReceiveOnKey(iu11: Boolean = IU11): Long = if (iu11) LAST_CHECKED_ON_KEY else LAST_RECEIVE_ON_KEY
+
     enum class Row { Share, Add, Watch }
 
     /** The KEY shows its key for a multisig (the first of its pages is the one to scan). */
@@ -27,9 +43,11 @@ object KeyMenu {
     /** The KEY scans the wallet the app shows, and keeps it. */
     val addTheWallet: String get() = path(GUIDED, Row.Add)
     /** The KEY shows its single-sig account key (xpub). */
-    val watchOnlyKey: String get() = path(GUIDED, Row.Watch)
-    /** Unchanged by #163. */
-    const val SEND_ADDRESSES = "Bitcoin > Wallets > Single-sig > Send addresses"
+    val watchOnlyKey: String get() = if (IU11) "Bitcoin > Wallets > Connect the app > Watch-only key" else path(GUIDED, Row.Watch)
+    /** Unchanged by #163; renamed by 11iu. */
+    fun sendAddresses(iu11: Boolean = IU11): String = if (iu11) "Bitcoin > Wallets > Connect the app > Addresses only" else "Bitcoin > Wallets > Single-sig > Send addresses"
+    /** The row's own name, for a sentence. */
+    fun sendAddressesRow(iu11: Boolean = IU11): String = if (iu11) "Connect the app > Addresses only" else "Send addresses"
 
     /** The last single-sig receive address the KEY's own Receive page goes to (Receive #99). */
     const val LAST_RECEIVE_ON_KEY = 99L
@@ -41,7 +59,12 @@ object KeyMenu {
      *  cannot show the address. The multisig line names no words from the KEY's answer: it reads
      *  "Yours: Receive #5" before #163 and "It matches / Receive address #5 of" with it; both show a
      *  tick, or a cross for an address that is not the wallet's. The same words as the iPhone app's KeyMenu.receiveCheck. */
-    fun receiveCheck(multisig: Boolean, index: Long): String? {
+    fun receiveCheck(multisig: Boolean, index: Long, iu11: Boolean = IU11): String? {
+        // 11iu: one way for every wallet. The KEY scans the address and finds the wallet itself.
+        if (iu11) {
+            if (index > LAST_CHECKED_ON_KEY) return null
+            return "Before a large payment, check this address on your KEY. On the KEY: Bitcoin > Receive > Check an address, then scan this code. The KEY should show It matches and receive address #$index of this wallet. If it shows Not found, do not send to it."
+        }
         if (multisig) return "Before a large payment, check this address on your KEY. On the KEY: Bitcoin > Receive > Verify address, then scan this code. The KEY should show a tick and receive address #$index of this wallet. If it shows a cross, do not use the address."
         if (index > LAST_RECEIVE_ON_KEY) return null
         return "Before a large payment, check this address on your KEY. On the KEY: Bitcoin > Receive (then Single-sig, if it asks). Move to Receive #$index and compare it with this address. The KEY counts from 0, so Address ${index + 1} here is Receive #$index there."
@@ -68,8 +91,8 @@ object KeyMenu {
         Prompt.ChangeEntry -> listOf(Step("CHANGE ENTRY", "pencil"), Step("Hold ENTER", "enter"))
         Prompt.NewEntry -> listOf(Step("NEW ENTRY", "plus"), Step("Hold ENTER", "enter"))
         Prompt.Folder -> listOf(Step("SEALED FOLDER", "lock"), Step("Press ENTER", "enter"))      // the KEY's page: SEALED FOLDER, Open it?
-        Prompt.Backup -> listOf(Step("VAULT", "modevault"), Step("PIN in", "pin"))
-        Prompt.Computer -> listOf(Step("Favilla button", "puzzle"), Step("Its code", "qr"))
+        Prompt.Backup -> listOf(Step("VAULT", "lock"), Step("PIN in", "pin"))
+        Prompt.Computer -> listOf(Step("Favilla button", "browser"), Step("Its code", "qr"))
     }
     /** What follows "Then", or null. [site] is the site the KEY's page should name. */
     fun then(p: Prompt, site: String = ""): String? = when (p) {
@@ -83,7 +106,18 @@ object KeyMenu {
     }
 
     /** The steps, in the KEY's own order. The last one is where the KEY is left. */
-    fun steps(r: Route, guided: Boolean = GUIDED): List<Step> {
+    fun steps(r: Route, guided: Boolean = GUIDED, iu11: Boolean = IU11): List<Step> {
+        if (iu11) {
+            val btc = Step("Bitcoin", "bitcoin"); val wallets = Step("Wallets", "wallets"); val app = Step("Connect the app", "phone")
+            val check = listOf(btc, Step("Receive", "receive"), Step("Check an address", "verify"))
+            when (r) {
+                Route.ScanPrivate -> return listOf(btc, wallets, app, Step("Addresses only", "keyshield"))
+                Route.ScanXpub -> return listOf(btc, wallets, app, Step("Watch-only key", "eye"))
+                Route.ReceiveMultisig, Route.ReceiveSingle -> return check
+                Route.MultiCheck -> if (!guided) return check
+                else -> {}
+            }
+        }
         val btc = Step("Bitcoin", "bitcoin"); val wallets = Step("Wallets", "wallets"); val single = Step("Single-sig", "key")
         val setup = Step("Set up multisig", "setup"); val receive = Step("Receive", "receive")
         return when (r) {
@@ -100,10 +134,10 @@ object KeyMenu {
 
     /** What follows "Then" under the tiles, or null. [batch] is the KEY's own label for a batch of
      *  addresses ("0 to 99"); [receive] is the KEY's number for the address, from 0. */
-    fun then(r: Route, batch: String = "0 to 99", receive: Long = 0): String? = when (r) {
+    fun then(r: Route, batch: String = "0 to 99", receive: Long = 0, iu11: Boolean = IU11): String? = when (r) {
         Route.ScanPrivate -> "choose $batch"
         Route.ReceiveMultisig -> "scan this address"
-        Route.ReceiveSingle -> "find Receive #$receive and compare"
+        Route.ReceiveSingle -> if (iu11) "scan this address" else "find Receive #$receive and compare"
         Route.Sign -> "scan this code"
         else -> null
     }

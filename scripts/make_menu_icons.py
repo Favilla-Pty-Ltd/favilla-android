@@ -18,9 +18,10 @@ import os, re, sys
 from svgelements import Path
 
 FROM_KEY = ["sign", "wallets", "verify", "scan", "setup", "eye", "qr", "cosigners", "forget", "usb", "book", "trash", "info"]
+# 27 Dec 2026 (firmware issue #168): the VAULT menus and Phones. lock, gear and passkey replace the stand-ins of #165.
+FROM_KEY += ["phone", "passkey", "password", "code", "backup", "gear", "bluetooth", "browser", "user", "limit", "lock"]
 MORE = {
     "list": "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
-    "lock": "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM7 11V7a5 5 0 0 1 10 0v4",
     "refresh": "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5",
     "server": "M4 2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM4 14h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zM6 6h.01M6 18h.01",
     "activity": "M22 12h-4l-3 9L9 3l-3 9H2",
@@ -50,11 +51,19 @@ def drawable(d):
             f'    <path android:pathData="{norm}" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" '
             'android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"/>\n</vector>\n')
 
+def one_path(file):
+    """The icon as one path. The first icons are one <path>; the VAULT ones (27 Dec 2026) are Lucide's own
+    files, several paths, rects, circles and lines in a group: each becomes a subpath."""
+    svg = open(file).read()
+    if svg.count("<path") == 1 and not re.search(r"<(rect|circle|line|ellipse|polyline|polygon)\b", svg):
+        return re.search(r'<path d="([^"]+)"', svg).group(1)
+    from svgelements import SVG, Shape
+    return " ".join(Path(e).d(relative=False) for e in SVG.parse(file).elements() if isinstance(e, Shape))
+
 def main(src):
     paths = dict(MORE)
     for n in FROM_KEY:
-        svg = open(os.path.join(src, n + ".svg")).read()
-        paths[n] = re.search(r'<path d="([^"]+)"', svg).group(1)
+        paths[n] = one_path(os.path.join(src, n + ".svg"))
     for n, d in sorted(paths.items()):
         with open(os.path.join(OUT, f"menu_{n}.xml"), "w") as f: f.write(drawable(d))
         print("menu_" + n)

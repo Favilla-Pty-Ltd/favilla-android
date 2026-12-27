@@ -645,7 +645,7 @@ private fun LowPanel(d: Descriptor, v: WalletView, problem: String?, onScan: () 
         Spacer(Modifier.height(6.dp))
         Text("This wallet holds the addresses the KEY has sent, not the key that makes them. When it runs low, scan the next batch from the KEY.", style = Brand.body, color = c.grey)
         Spacer(Modifier.height(8.dp))
-        Text("On the KEY: BITCOIN, Wallets, Single-sig, Send addresses, then batch ${k * 100} to ${k * 100 + 99}. It merges with this wallet.", style = Brand.small, color = c.grey)
+        Text("On the KEY: ${KeyMenu.sendAddresses()}, then batch ${k * 100} to ${k * 100 + 99}. It merges with this wallet.", style = Brand.small, color = c.grey)
         problem?.let { Spacer(Modifier.height(8.dp)); Text(it, style = Brand.small, color = c.danger) }
         Spacer(Modifier.height(12.dp))
         BrandButton("SCAN THE NEXT BATCH") { onScan() }
@@ -747,7 +747,7 @@ private fun ReceiveTab(w: BitcoinWallet, d: Descriptor?, v: WalletView?) {
             Text("This address is more than ${WalletSync.GAP} past the last one used. A payment here will not show in the balance until the ones before it are used.", style = Brand.small, color = c.danger)
         // A multisig is scanned on the KEY; a single-sig is found by the KEY's own number and compared (the KEY
         // counts from 0 and its page stops at Receive #99: past that the check is not offered).
-        if (d.isMultisig || index <= KeyMenu.LAST_RECEIVE_ON_KEY) {
+        if ((d.isMultisig && !KeyMenu.IU11) || index <= KeyMenu.lastReceiveOnKey()) {
             DropHeader("verify", "Check it on your KEY", checking) { checking = !checking }
             if (checking) OnYourKey(if (d.isMultisig) KeyMenu.Route.ReceiveMultisig else KeyMenu.Route.ReceiveSingle, receive = index)
         }
@@ -842,7 +842,7 @@ private fun AddressBrowser(d: Descriptor, v: WalletView, onPickReceive: (Long) -
     if (wanted == null) {
         val cap = if (d.isAddressOnly) (if (change) d.addresses?.unused(true, 0L)?.toLong() ?: 0L else d.addresses?.unused(false, 0L)?.toLong() ?: 0L) else Long.MAX_VALUE
         if (shown.toLong() < maxOf(cap, next + 1)) LinkText("Show 30 more") { shown += 30 }
-        else if (d.isAddressOnly) Text("That is every ${if (change) "change" else "receive"} address this phone holds. The KEY has the rest: Send addresses, on the KEY.", style = Brand.small, color = c.grey)
+        else if (d.isAddressOnly) Text("That is every ${if (change) "change" else "receive"} address this phone holds. The KEY has the rest: ${KeyMenu.sendAddressesRow()}, on the KEY.", style = Brand.small, color = c.grey)
     }
     Text(if (change) "Change addresses are where the rest of a spent coin comes back to. They are listed to check against the KEY or another wallet."
          else "Tap a receive address to show its QR. Every one belongs to this wallet and the KEY can spend from any of them.", style = Brand.small, color = c.grey)
@@ -864,7 +864,7 @@ private fun AddrRow(d: Descriptor, v: WalletView, change: Boolean, i: Long, next
         Column(Modifier.weight(1f)) {
             Text(if (addr.isEmpty()) "Not on this phone: the KEY has it" else addr, style = Brand.font(13, FontWeight.SemiBold), color = if (addr.isEmpty()) c.grey else c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val status = when {
-                addr.isEmpty() -> "On the KEY, Send addresses: " + batchLabel(i / AddressSet.RECEIVE_PER_BATCH)
+                addr.isEmpty() -> "On the KEY, ${KeyMenu.sendAddressesRow()}: " + batchLabel(i / AddressSet.RECEIVE_PER_BATCH)
                 held > 0 -> "${Amount.btc(held)} BTC here"
                 used -> "Used before, empty now"
                 i == next -> "Next unused"
