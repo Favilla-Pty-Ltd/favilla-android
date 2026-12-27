@@ -11,11 +11,14 @@ adb install -r "$APK"
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
+adb shell settings put global hide_error_dialogs 1
 
 shoot() {   # shoot <file name> <sample run>
   adb shell am force-stop $PKG
   adb shell am start -W -n $PKG/.MainActivity --es demo "$2" >/dev/null
   sleep 4
+  # The emulator's own "isn't responding" box (the launcher, on a slow machine) must not cover the page.
+  adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1; sleep 1
   adb exec-out screencap -p > "shots/$1.png"
 }
 
