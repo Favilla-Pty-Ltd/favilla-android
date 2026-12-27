@@ -211,7 +211,7 @@ fun VaultScreen(m: AppModel) {
             if (listed.isNotEmpty()) Card(padding = 0.dp) {
                 for ((i, r) in listed.withIndex()) {
                     if (i > 0) Hairline()
-                    AccountRow(r) { m.error = null; m.notice = null; m.changing = false; m.open = r }
+                    AccountRow(r) { m.error = null; m.notice = null; m.changing = false; m.loginSub = null; m.open = r }
                 }
             } else if (m.loaded) Text(if (m.filter == 0 && q.isEmpty()) "No logins on your KEY yet. Add one with the plus." else "None.", style = Brand.body, color = c.grey)
 
@@ -221,7 +221,7 @@ fun VaultScreen(m: AppModel) {
                 Card(padding = 0.dp) {
                     for ((i, r) in keysOnly.withIndex()) {
                         if (i > 0) Hairline()
-                        AccountRow(r) { m.error = null; m.notice = null; m.changing = false; m.open = r }
+                        AccountRow(r) { m.error = null; m.notice = null; m.changing = false; m.loginSub = null; m.open = r }
                     }
                 }
             }
