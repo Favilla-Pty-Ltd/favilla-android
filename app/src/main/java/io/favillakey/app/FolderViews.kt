@@ -73,7 +73,9 @@ fun FolderScreen(m: AppModel) {
                 BrandButton(if (m.busy) "ASKING THE KEY" else if (absent) "MAKE THE FOLDER" else "OPEN WITH THE KEY", enabled = !m.busy) { m.folderUnlock() }
                 Spacer(Modifier.height(12.dp))
                 OnYourKey(io.favillakey.protocol.KeyMenu.Prompt.Folder)
-                if (m.pendingShare != null) Text("A file is waiting to be sealed. It is added once the folder opens.", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 12.dp))
+                folder.working.takeIf { it.isNotEmpty() }?.let { Text(it, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 12.dp)) }
+                if (folder.waiting > 0) Text(if (folder.waiting == 1) "1 file is sealed and waiting. It joins the folder at the next open." else "${folder.waiting} files are sealed and waiting. They join the folder at the next open.", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 12.dp))
+                if (m.pendingShares.isNotEmpty()) Text(if (m.pendingShares.size == 1) "1 file is waiting to be sealed. It is added once the folder opens." else "${m.pendingShares.size} files are waiting to be sealed. They are added once the folder opens.", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 12.dp))
             }
             FolderStore.Phase.OPEN -> FolderOpen(m) { viewing = it }
         }

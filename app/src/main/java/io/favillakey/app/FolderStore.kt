@@ -64,10 +64,22 @@ class FolderStore(private val ctx: Context) {
     private val filesDir = File(dir, "files")
     private val thumbsDir = File(dir, "thumbs")
     private val wrapFile = File(dir, "folder.key")
+    // Files that arrived while the folder was locked (firmware issue #166), as on iPhone: each is sealed at
+    // once to the folder's own public key (inbox.key; its private half is sealed under the folder key) and
+    // joins the folder at its next open. A locked folder can be added to and never read.
+    private val dropsDir = File(dir, "drops")
+    private val inboxFile = File(dir, "inbox.key")
+    /** Files sealed while the folder was locked, waiting for its next open. */
+    var waiting by mutableStateOf(0)
+        private set
+    /** Favilla's own picker or share sheet is in front until this time: leaving for it does not lock the folder. */
+    private var heldUntil = 0L
     private val thumbs = HashMap<String, Bitmap>()
 
     companion object {
         const val IDLE_MS = 300_000L
+        /** How long the folder stays open behind Favilla's own file picker or share sheet. */
+        const val HOLD_MS = 120_000L
         const val SHOW_LIMIT = 200L * 1024 * 1024
         const val THUMB_LIMIT = 80L * 1024 * 1024
         private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
@@ -75,9 +87,55 @@ class FolderStore(private val ctx: Context) {
     }
 
     init {
-        for (d in listOf(filesDir, thumbsDir)) d.mkdirs()
+        for (d in listOf(filesDir, thumbsDir, dropsDir)) d.mkdirs()
         phase = if (loadWrap() == null) Phase.ABSENT else Phase.LOCKED
         count()
+    }
+
+    // ---- behind Favilla's own picker
+
+    /** Favilla is opening its own file picker or share sheet: the folder stays open behind it, for a short while. */
+    fun hold() { if (phase == Phase.OPEN) { heldUntil = System.currentTimeMillis() + HOLD_MS; touch() } }
+    fun release() { heldUntil = 0 }
+    val held: Boolean get() = phase == Phase.OPEN && System.currentTimeMillis() < heldUntil
+    /** How long is left of the hold, in milliseconds. */
+    val holdLeft: Long get() = maxOf(0, heldUntil - System.currentTimeMillis())
+
+    // ---- the way in for a locked folder
+
+    private fun loadInbox(): SealedFolder.Inbox? = try {
+        val lines = inboxFile.readText().trim().split("\n")
+        if (lines.size != 2) null else SealedFolder.Inbox(unhex(lines[0]), unhex(lines[1]))
+    } catch (e: Exception) { null }
+
+    /** With the folder open: its inbox, made now if it has none (a folder from before this build) or a damaged one. */
+    private fun inboxScalar(k: ByteArray): Pair<SealedFolder.Inbox, ByteArray>? {
+        loadInbox()?.let { i -> SealedFolder.inboxScalar(i, k)?.let { return i to it } }
+        return try {
+            val pair = io.favillakey.protocol.P256.generate()
+            val raw = (pair.first as java.security.interfaces.ECPrivateKey).s.toByteArray()
+            val scalar = ByteArray(32).also { out -> val from = raw.takeLast(32).toByteArray(); from.copyInto(out, 32 - from.size) }
+            val made = SealedFolder.makeInbox(k, scalar, pair.second) ?: return null
+            if (SealedFolder.inboxScalar(made, k) == null) return null
+            inboxFile.writeText(hex(made.pub) + "\n" + hex(made.sealedKey))
+            made to scalar
+        } catch (e: Exception) { null }
+    }
+
+    /** With the folder open: every waiting file joins it. One that does not open stays where it is: nothing is lost. */
+    private suspend fun adoptDrops(k: ByteArray): Int {
+        val (inbox, scalar) = inboxScalar(k) ?: return 0
+        return withContext(Dispatchers.IO) {
+            var n = 0
+            for (f in dropsDir.listFiles() ?: emptyArray()) {
+                val dest = File(filesDir, f.name)
+                try {
+                    FileInputStream(f).use { input -> FileOutputStream(dest).use { out -> SealedFolder.adoptDrop(input, out, scalar, inbox.pub, k) } }
+                    if (readMeta(dest) != null) { f.delete(); n++ } else dest.delete()
+                } catch (e: Exception) { dest.delete() }
+            }
+            n
+        }
     }
 
     fun touch() { lastUse = System.currentTimeMillis() }
@@ -101,6 +159,7 @@ class FolderStore(private val ctx: Context) {
         val all = filesDir.listFiles() ?: emptyArray()
         sealedCount = all.size
         sealedBytes = all.sumOf { it.length() }
+        waiting = dropsDir.listFiles()?.size ?: 0
     }
 
     // ---- open and lock
@@ -137,13 +196,15 @@ class FolderStore(private val ctx: Context) {
         }
         phase = Phase.OPEN
         touch()
+        val joined = key?.let { adoptDrops(it) } ?: 0
         reload()
+        if (joined > 0) say(if (joined == 1) "1 file that arrived while the folder was locked is now in it." else "$joined files that arrived while the folder was locked are now in it.")
         return true
     }
 
     fun lock() {
         if (phase != Phase.OPEN) return
-        key = null; items.clear(); thumbs.clear(); phase = Phase.LOCKED; say(""); count()
+        key = null; heldUntil = 0; items.clear(); thumbs.clear(); phase = Phase.LOCKED; say(""); count()
     }
 
     fun lockIfIdle() { if (phase == Phase.OPEN && working.isEmpty() && System.currentTimeMillis() - lastUse > IDLE_MS) lock() }
@@ -151,7 +212,7 @@ class FolderStore(private val ctx: Context) {
     /** The owner's own tap, asked twice: every sealed file and the folder key go. */
     fun destroy() {
         key = null; items.clear(); thumbs.clear(); foreign = false
-        dir.deleteRecursively(); for (d in listOf(filesDir, thumbsDir)) d.mkdirs()
+        dir.deleteRecursively(); for (d in listOf(filesDir, thumbsDir, dropsDir)) d.mkdirs()
         phase = Phase.ABSENT; count()
         say("The folder and its files are deleted from this phone.")
     }
@@ -182,10 +243,17 @@ class FolderStore(private val ctx: Context) {
 
     // ---- in
 
-    /** Seal files picked, or shared into the open folder. The originals stay. */
-    suspend fun add(uris: List<Uri>) {
-        val k = key ?: return
-        if (uris.isEmpty()) return
+    /**
+     * Seal files picked or shared. The originals stay. Never silent (firmware issue #166): with the folder
+     * open they go straight in; with it locked each is sealed at once to the folder's public key and joins at
+     * the next open. Returns the ones that could not be sealed either way (no folder yet, or a folder from
+     * before this build that has not been opened since): the caller keeps those for after the next open.
+     */
+    suspend fun add(uris: List<Uri>): List<Uri> {
+        if (uris.isEmpty()) return emptyList()
+        release()
+        val k = key
+        if (k == null) return drop(uris)
         touch()
         var done = 0; val failedNames = ArrayList<String>()
         for ((i, u) in uris.withIndex()) {
@@ -208,6 +276,40 @@ class FolderStore(private val ctx: Context) {
         working = ""
         reload()
         report(done, failedNames)
+        return emptyList()
+    }
+
+    /** The folder is locked: seal each file to its public key. */
+    private suspend fun drop(uris: List<Uri>): List<Uri> {
+        val inbox = if (phase == Phase.ABSENT) null else loadInbox()
+        if (inbox == null) {
+            say(if (phase == Phase.ABSENT) "There is no folder yet. Make it with your KEY: the file${if (uris.size == 1) " is" else "s are"} sealed as soon as it opens."
+                else "The folder locked before the file${if (uris.size == 1) " was" else "s were"} sealed. Open it with your KEY: ${if (uris.size == 1) "it is" else "they are"} sealed as soon as it opens.", true)
+            return uris
+        }
+        var done = 0; val failedNames = ArrayList<String>()
+        for ((i, u) in uris.withIndex()) {
+            val name = SealedFolder.fitName(nameOf(u))
+            working = if (uris.size == 1) "Sealing $name" else "Sealing $name (${i + 1} of ${uris.size})"
+            val dest = File(dropsDir, hex(SealedFolder.newFileId()))
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    val size = sizeOf(u)
+                    ctx.contentResolver.openInputStream(u)?.use { input ->
+                        FileOutputStream(dest).use { out -> SealedFolder.dropStream(input, out, inbox.pub, name, size, System.currentTimeMillis() / 1000) }
+                    } ?: return@withContext false
+                    dest.length() > SealedFolder.DROP_PREFIX + SealedFolder.HEADER_SIZE
+                } catch (e: Exception) { false }
+            }
+            if (ok) done++ else { dest.delete(); failedNames.add(name) }
+        }
+        working = ""
+        count()
+        if (failedNames.isEmpty())
+            say(if (done == 1) "1 file sealed while the folder is locked. It shows at the next open. The original is still where it was."
+                else "$done files sealed while the folder is locked. They show at the next open. The originals are still where they were.")
+        else say((if (done > 0) "$done sealed. " else "") + "Not sealed: " + failedNames.joinToString(", ") + ".", true)
+        return emptyList()
     }
 
     private fun report(done: Int, failedNames: List<String>) {

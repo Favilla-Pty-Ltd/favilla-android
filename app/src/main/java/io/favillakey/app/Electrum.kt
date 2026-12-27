@@ -2,9 +2,16 @@
 // per line, over TLS (as Sparrow connects). The server sees which addresses the
 // wallet asks about. Twin of favilla-ios App/Bitcoin/Electrum.swift.
 //
-// Certificates: many Electrum servers (the owner's own node among them) sign
-// their own. Like Sparrow, the app remembers a server's certificate the first
-// time it connects and refuses the server if it ever shows a different one.
+// Certificates, as on iPhone: a server whose certificate the phone trusts (and
+// that names the server) is accepted. Many Electrum servers (the owner's own
+// node among them) sign their own: like Sparrow, the app remembers such a
+// certificate the first time and refuses the server if it ever shows a
+// different one. Until firmware issue #166 every certificate was remembered,
+// so a public server that renewed its certificate was refused for ever.
+//
+// "tcp://" is a plain line with no TLS (an own server on the home network);
+// until #166 the flag was read and never used, and such a server was dialled
+// with TLS. Every address of a server is tried (Dial), not only the first.
 package io.favillakey.app
 
 import android.content.Context
@@ -26,7 +33,6 @@ import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStream
-import java.net.InetSocketAddress
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.CertificateException
@@ -65,7 +71,7 @@ data class ElectrumServer(val host: String, val port: Int, val tls: Boolean = tr
 }
 
 class ElectrumConnection(val server: ElectrumServer, private val ctx: Context) : ElectrumTransport {
-    private var socket: SSLSocket? = null
+    private var socket: java.net.Socket? = null
     private var out: OutputStream? = null
     private var reader: Job? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -80,21 +86,34 @@ class ElectrumConnection(val server: ElectrumServer, private val ctx: Context) :
         private set
 
     suspend fun open(timeoutMs: Int = 10000) {
-        withContext(Dispatchers.IO) {
-            val sslCtx = SSLContext.getInstance("TLS")
-            sslCtx.init(null, arrayOf(PinningTrust()), SecureRandom())
-            val s = sslCtx.socketFactory.createSocket() as SSLSocket
-            s.connect(InetSocketAddress(server.host, server.port), timeoutMs)
-            s.soTimeout = 0
-            try { val p: SSLParameters = s.sslParameters; p.serverNames = listOf(SNIHostName(server.host)); s.sslParameters = p } catch (_: Exception) {}
-            s.startHandshake()                      // the trust manager pins or checks the certificate here
-            socket = s; out = s.outputStream
-            startReader(s)
+        try {
+            withContext(Dispatchers.IO) {
+                val plain = io.favillakey.protocol.Dial.connect(server.host, server.port, eachMs = 4000)
+                val s: java.net.Socket = if (!server.tls) plain else try {
+                    val sslCtx = SSLContext.getInstance("TLS")
+                    sslCtx.init(null, arrayOf(PinningTrust()), SecureRandom())
+                    val t = sslCtx.socketFactory.createSocket(plain, server.host, server.port, true) as SSLSocket
+                    t.soTimeout = timeoutMs
+                    try { val p: SSLParameters = t.sslParameters; p.serverNames = listOf(SNIHostName(server.host)); t.sslParameters = p } catch (_: Exception) {}
+                    t.startHandshake()                  // the trust manager checks or pins the certificate here
+                    t
+                } catch (e: Exception) { runCatching { plain.close() }; throw e }
+                s.soTimeout = 0
+                socket = s; out = s.outputStream
+                startReader(s)
+            }
+            WalletSync.handshake(this)
+        } catch (e: ElectrumFailure) { throw e
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: Exception) {
+            // In plain words, and with no address in it.
+            throw ElectrumFailure(changed ?: io.favillakey.protocol.Dial.reason(e))
         }
-        WalletSync.handshake(this)
     }
+    /** Set when the server showed a different certificate of its own than the one remembered. */
+    @Volatile private var changed: String? = null
 
-    private fun startReader(s: SSLSocket) {
+    private fun startReader(s: java.net.Socket) {
         reader = scope.launch {
             try {
                 val br = BufferedReader(InputStreamReader(s.inputStream, Charsets.UTF_8))
@@ -184,11 +203,21 @@ class ElectrumConnection(val server: ElectrumServer, private val ctx: Context) :
         else -> v.toString()
     }
 
-    /** Remember the server's leaf certificate the first time, and refuse it if it ever changes. */
+    /** A certificate the phone trusts for this server is accepted, as on iPhone. */
+    private fun systemTrusts(chain: Array<out X509Certificate>, authType: String?): Boolean = try {
+        val f = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
+        f.init(null as java.security.KeyStore?)
+        val tm = f.trustManagers.filterIsInstance<X509TrustManager>().first()
+        tm.checkServerTrusted(chain, authType ?: "RSA")
+        okhttp3.internal.tls.OkHostnameVerifier.verify(server.host, chain[0])
+    } catch (e: Exception) { false }
+
+    /** Else it is the server's own: remember its leaf certificate the first time, and refuse it if it ever changes. */
     private inner class PinningTrust : X509TrustManager {
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
         override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
             val leaf = chain?.firstOrNull() ?: throw CertificateException("The server sent no certificate.")
+            if (systemTrusts(chain, authType)) { pinned = false; return }
             val fp = MessageDigest.getInstance("SHA-256").digest(leaf.encoded).joinToString("") { "%02x".format(it) }
             val prefs = ctx.getSharedPreferences("favilla_btc", Context.MODE_PRIVATE)
             val key = "electrumPin.${server.text}"
@@ -196,7 +225,7 @@ class ElectrumConnection(val server: ElectrumServer, private val ctx: Context) :
             when {
                 have == null -> { prefs.edit().putString(key, fp).apply(); pinned = true }
                 have == fp -> pinned = true
-                else -> throw CertificateException("${server.host} showed a different certificate than before. It was not trusted.")
+                else -> { changed = "it showed a different certificate of its own than before, so it was not trusted"; throw CertificateException(changed) }
             }
         }
         override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()

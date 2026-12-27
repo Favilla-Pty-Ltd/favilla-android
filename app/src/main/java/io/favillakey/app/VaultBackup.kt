@@ -37,25 +37,67 @@ sealed class VaultOutcome {
 }
 
 object VaultRelay {
+    // Firmware issue #166: a name's addresses are tried with the two kinds alternating (OkHttp 4.12 has no
+    // fast fallback: that is OkHttp 5), each with 4 s, so one dead IPv6 address no longer uses up the run.
+    // The connection and the relay's answer have separate limits.
     private val client = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .dns(object : okhttp3.Dns {
+            override fun lookup(hostname: String): List<java.net.InetAddress> =
+                io.favillakey.protocol.Dial.order(okhttp3.Dns.SYSTEM.lookup(hostname))
+        })
         .pingInterval(0, TimeUnit.SECONDS)
         .build()
+    private const val CONNECT_MS = 20_000L
+
+    /** Set by the app: only to say, when the relay cannot be reached, what the phone says of its own network. */
+    @Volatile var appContext: android.content.Context? = null
+
+    /** What came from the socket: a message, or the end with its reason (null: the relay closed it). */
+    private class Got(val text: String?, val why: Throwable? = null, val closed: Boolean = false)
+
+    private fun listener(inbox: Channel<Got>, opened: kotlinx.coroutines.CompletableDeferred<Unit>, first: String) = object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) { opened.complete(Unit); webSocket.send(first) }
+        override fun onMessage(webSocket: WebSocket, text: String) { inbox.trySend(Got(text)) }
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            val e = if (response != null && response.code != 101) io.favillakey.protocol.Dial.Failure("it answered, but not as a relay (HTTP ${response.code})") else t
+            opened.completeExceptionally(e); inbox.trySend(Got(null, e))
+        }
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { inbox.trySend(Got(null, closed = true)) }
+    }
+
+    /** "The vault relay couldn't be reached: <why>." and what the phone says of its network. No address in it. */
+    fun unreached(why: String): String {
+        if (appContext?.let { NetState.offline(it) } == true) return NetState.OFFLINE
+        val note = appContext?.let { NetState.note(it) } ?: ""
+        return "The vault relay couldn't be reached: $why." + (if (note.isEmpty()) "" else " $note")
+    }
+
+    /** Wait for the connection. Throws KeyFailure with the reason. */
+    private suspend fun connected(opened: kotlinx.coroutines.CompletableDeferred<Unit>) {
+        try {
+            withTimeoutOrNull(CONNECT_MS) { opened.await() } ?: throw KeyFailure(unreached("no answer in time"))
+        } catch (e: KeyFailure) { throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            if (!opened.isCompleted) throw e
+            throw KeyFailure(unreached(io.favillakey.protocol.Dial.reason(e.cause ?: e)))
+        } catch (e: Exception) { throw KeyFailure(unreached(io.favillakey.protocol.Dial.reason(e))) }
+    }
 
     /** The newest kind-30078 favilla-vault event object, verbatim, or null. */
-    suspend fun fetchBackup(wss: String, pubkeyHex: String, timeoutMs: Long = 10_000): String? = withContext(Dispatchers.IO) {
-        val inbox = Channel<String?>(Channel.UNLIMITED)
-        val ws = client.newWebSocket(Request.Builder().url(wss).build(), object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(VaultCourier.reqFilter(pubkeyHex)) }
-            override fun onMessage(webSocket: WebSocket, text: String) { inbox.trySend(text) }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { inbox.trySend(null) }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { inbox.trySend(null) }
-        })
+    suspend fun fetchBackup(wss: String, pubkeyHex: String, timeoutMs: Long = 12_000): String? = withContext(Dispatchers.IO) {
+        val inbox = Channel<Got>(Channel.UNLIMITED)
+        val opened = kotlinx.coroutines.CompletableDeferred<Unit>()
+        if (appContext?.let { NetState.offline(it) } == true) throw KeyFailure(NetState.OFFLINE)
+        val ws = client.newWebSocket(Request.Builder().url(wss).build(), listener(inbox, opened, VaultCourier.reqFilter(pubkeyHex)))
         try {
+            connected(opened)
             var best = -1L; var bestObj: String? = null; var ended = false
+            var end: Got? = null
             withTimeoutOrNull(timeoutMs) {
                 while (true) {
-                    val s = inbox.receive() ?: break
+                    val g = inbox.receive()
+                    val s = g.text ?: run { end = g; null } ?: break
                     val j = try { JSONArray(s) } catch (e: Exception) { continue }
                     when (j.optString(0)) {
                         "EOSE" -> { ended = true; break }
@@ -75,27 +117,42 @@ object VaultRelay {
             }
             // No EOSE and no event: the relay never answered. That is not "no backup there":
             // the KEY would then publish over a copy it had not merged.
-            if (!ended && bestObj == null) throw KeyFailure("The vault relay couldn't be reached.")
+            if (!ended && bestObj == null) {
+                val e = end
+                throw KeyFailure(when {
+                    e == null -> "The vault relay connected but did not answer in time."
+                    e.closed -> "The vault relay connected, then closed the line without answering."
+                    else -> "The vault relay connected, then the line failed: ${io.favillakey.protocol.Dial.reason(e.why ?: Exception())}."
+                })
+            }
             bestObj
         } finally {
             ws.cancel()
         }
     }
 
-    /** Publish the KEY's signed frame as is; the relay's OK (accepted, message). */
-    suspend fun publish(wss: String, frame: String, timeoutMs: Long = 10_000): Pair<Boolean, String>? = withContext(Dispatchers.IO) {
-        val inbox = Channel<String?>(Channel.UNLIMITED)
+    /** Why the last publish got no answer, in plain words. */
+    @Volatile var publishWhy: String = ""
+        private set
+
+    /** Publish the KEY's signed frame as is; the relay's OK (accepted, message). Null: no answer (see publishWhy). */
+    suspend fun publish(wss: String, frame: String, timeoutMs: Long = 12_000): Pair<Boolean, String>? = withContext(Dispatchers.IO) {
+        val inbox = Channel<Got>(Channel.UNLIMITED)
+        val opened = kotlinx.coroutines.CompletableDeferred<Unit>()
         val id = try { JSONArray(frame).optJSONObject(1)?.optString("id") } catch (e: Exception) { null }
-        val ws = client.newWebSocket(Request.Builder().url(wss).build(), object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(frame) }
-            override fun onMessage(webSocket: WebSocket, text: String) { inbox.trySend(text) }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { inbox.trySend(null) }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { inbox.trySend(null) }
-        })
+        val ws = client.newWebSocket(Request.Builder().url(wss).build(), listener(inbox, opened, frame))
         try {
+            try { connected(opened) } catch (e: KeyFailure) { publishWhy = e.text; return@withContext null }
+            publishWhy = "The vault relay connected but did not answer in time."
             withTimeoutOrNull(timeoutMs) {
                 while (true) {
-                    val s = inbox.receive() ?: return@withTimeoutOrNull null
+                    val g = inbox.receive()
+                    val s = g.text
+                    if (s == null) {
+                        publishWhy = if (g.closed) "The vault relay connected, then closed the line without answering."
+                                     else "The vault relay connected, then the line failed: ${io.favillakey.protocol.Dial.reason(g.why ?: Exception())}."
+                        return@withTimeoutOrNull null
+                    }
                     val j = try { JSONArray(s) } catch (e: Exception) { continue }
                     if (j.length() < 3 || j.optString(0) != "OK") continue
                     if (id != null && j.optString(1) != id) continue
@@ -226,7 +283,7 @@ object VaultRun {
         }
         log("VAULT_DONE [$okByte] ${if (told) "sent" else "NOT delivered"}")
         if (problem != null) return VaultOutcome.Failed(problem)
-        if (ok == null) return VaultOutcome.Failed("The vault relay couldn't be reached. The KEY keeps the backup pending.")
+        if (ok == null) return VaultOutcome.Failed(VaultRelay.publishWhy.ifEmpty { "The vault relay couldn't be reached." } + " The KEY keeps the backup pending.")
         if (!ok.first) return VaultOutcome.Failed("The relay refused the backup: " + ok.second)
         log("relay ${i.relay}: OK")
         val after = try { info(ch) } catch (e: Exception) { null }

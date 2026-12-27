@@ -105,17 +105,24 @@ class MainActivity : ComponentActivity() {
             catch (e: Exception) { model.error = "No file picker on the phone." }
         }
         model.onPickFolderFiles = {
+            // The picker is another activity, so ours stops: the folder stays open behind it for a short while
+            // (firmware issue #166: it used to lock, and the picked files were dropped without a word).
+            model.folder.hold()
             try { pickFolderFiles.launch(arrayOf("*/*")) }
-            catch (e: Exception) { model.folder.failed("No file picker on the phone.") }
+            catch (e: Exception) { model.folder.release(); model.folder.failed("No file picker on the phone.") }
         }
         model.onShareFiles = { uris ->
             if (uris.isNotEmpty()) {
-                val send = Intent(Intent.ACTION_SEND).apply {
+                val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).apply {
                     type = contentResolver.getType(uris[0]) ?: "application/octet-stream"
                     putExtra(Intent.EXTRA_STREAM, uris[0])
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } else Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = "*/*"
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
                 }
-                try { startActivity(Intent.createChooser(send, "Share")) } catch (e: Exception) { model.folder.failed("Nothing on the phone can open this file.") }
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                model.folder.hold()      // the share sheet is in front: the folder stays open behind it for a short while
+                try { startActivity(Intent.createChooser(send, "Share")) } catch (e: Exception) { model.folder.release(); model.folder.failed("Nothing on the phone can open this file.") }
             }
         }
         model.withMic = { then ->
@@ -190,17 +197,36 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleShare(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
-        val uri = if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
-                  else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
-        if (uri != null) model.onShared(uri)
+        // Debug builds only: the sealed folder's own test (scripts/folder_test.sh, firmware issue #166).
+        if (BuildConfig.DEBUG) intent?.getStringExtra("foldertest")?.let { step -> setIntent(Intent(this, MainActivity::class.java)); FolderTest.step(model, step); return }
+        val uris: List<android.net.Uri> = when (intent?.action) {
+            Intent.ACTION_SEND -> listOfNotNull(
+                if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+                else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM))
+            Intent.ACTION_SEND_MULTIPLE -> (
+                if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+                else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)) ?: emptyList()
+            else -> return
+        }
+        // Read once: bringing the app back must not seal the same files again.
+        setIntent(Intent(this, MainActivity::class.java))
+        model.onShared(uris)
     }
+
+    private var inFront = false
+    override fun onStart() { super.onStart(); inFront = true }
 
     override fun onStop() {
         super.onStop()
         if (::model.isInitialized) {
             model.stopSearch()
-            model.folder.lock()
+            inFront = false
+            // Behind Favilla's own picker or share sheet the folder stays open, for a short while: if the app is
+            // still out of sight when that is up, it locks. Any other way of leaving locks it at once.
+            if (model.folder.held) {
+                val wait = model.folder.holdLeft
+                model.scope.launch { kotlinx.coroutines.delay(wait); if (!inFront && !model.folder.held) model.folder.lock() }
+            } else model.folder.lock()
             // Out of sight: the client's Bluetooth link is let go; its next call dials again.
             model.scope.launch { NostrLink.close() }
         }

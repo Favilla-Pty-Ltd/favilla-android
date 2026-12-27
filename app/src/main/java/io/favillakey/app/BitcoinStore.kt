@@ -312,6 +312,8 @@ object BitcoinStore {
     var syncBusy by mutableStateOf(false)
     var syncNote by mutableStateOf<String?>(null)
     var syncError by mutableStateOf<String?>(null)
+    /** Behind the error line: each server tried and why it failed, then what the phone says of its network. */
+    var syncReasons by mutableStateOf<List<String>>(emptyList())
     /** Fee rates in sat/vB for next block / within the hour / today / no hurry, from the last read. */
     var rates by mutableStateOf(listOf(2.0, 2.0, 2.0, 1.0))
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -344,9 +346,12 @@ object BitcoinStore {
         val d = w.parsed ?: return
         appContext = ctx.applicationContext
         syncJob?.cancel()
-        syncBusy = true; syncError = null; syncNote = "Starting…"
+        syncBusy = true; syncError = null; syncReasons = emptyList(); syncNote = "Starting…"
         syncJob = scope.launch {
+            // No internet: say so at once, and try no server.
+            if (NetState.offline(ctx)) { syncError = NetState.OFFLINE; syncNote = null; syncBusy = false; return@launch }
             var lastErr: String? = null
+            val why = ArrayList<String>()
             for (server in serversToTry()) {
                 var conn: ElectrumConnection? = null
                 try {
@@ -363,11 +368,22 @@ object BitcoinStore {
                     conn.close(); syncBusy = false
                     return@launch
                 } catch (e: Exception) {
-                    lastErr = (e as? ElectrumFailure)?.text ?: e.message ?: "failed"
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    lastErr = (e as? ElectrumFailure)?.text ?: io.favillakey.protocol.Dial.reason(e)
+                    why.add("${server.host}: $lastErr")
                     runCatching { conn?.close() }
                 }
             }
-            syncError = "Couldn't reach a server: ${lastErr ?: "no answer"}"; syncNote = null; syncBusy = false
+            if (NetState.offline(ctx)) { syncReasons = emptyList(); syncError = NetState.OFFLINE; syncNote = null; syncBusy = false; return@launch }
+            val all = why.map { it.substringAfter(": ") }.distinct()
+            NetState.note(ctx).takeIf { it.isNotEmpty() }?.let { why.add(it) }
+            syncReasons = why
+            syncError = when {
+                why.isEmpty() -> "Couldn't reach a server: no answer"
+                all.size == 1 && why.size > 2 -> "Couldn't reach a server. Every one failed the same way: ${all[0]}. Tap for each."
+                else -> "Couldn't reach a server: ${lastErr ?: "no answer"}. Tap for each."
+            }
+            syncNote = null; syncBusy = false
         }
     }
 
@@ -375,7 +391,7 @@ object BitcoinStore {
     fun persistNow() { appContext?.let { runCatching { persist(it) } } }
 
     /** Called when a wallet is closed, so a stale status line does not carry to the next one. */
-    fun clearSyncStatus() { syncJob?.cancel(); syncBusy = false; syncNote = null; syncError = null }
+    fun clearSyncStatus() { syncJob?.cancel(); syncBusy = false; syncNote = null; syncError = null; syncReasons = emptyList() }
 
     /** Read every wallet once from a server (for the background check). Returns the names of wallets whose balance
      *  changed. No UI state is touched; the data is persisted. Never names an amount to the caller. */

@@ -155,11 +155,17 @@ fun VaultScreen(m: AppModel) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(box).background(c.card).border(1.dp, c.line, box).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MenuIcon("search", c.grey, 18.dp)
                 Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) Text("Search", style = Brand.font(17), color = c.grey)
+                    if (m.listening) Text("Listening. Say: sign in to, then the site", style = Brand.font(15), color = c.brass, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    else if (query.isEmpty()) Text("Search", style = Brand.font(17), color = c.grey)
                     androidx.compose.foundation.text.BasicTextField(query, { query = it }, singleLine = true, textStyle = Brand.font(17).copy(color = c.ink),
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(c.brass), modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search your logins" })
                 }
-                Box(Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).clickable(enabled = !m.busy) { m.voiceSignIn() }.semantics { contentDescription = "Say a login" }, contentAlignment = Alignment.Center) { MenuIcon("mic", c.brass, 20.dp) }
+                if (m.voiceOffered) Box(Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).background(if (m.listening) c.brass else androidx.compose.ui.graphics.Color.Transparent).clickable(enabled = !m.busy && !m.listening) { m.voiceSignIn() }.semantics { contentDescription = if (m.listening) "Listening" else "Say a login" }, contentAlignment = Alignment.Center) { MenuIcon("mic", if (m.listening) c.bg else c.brass, 20.dp) }
+            }
+            // What the mic needs, where the owner is looking (firmware issue #166).
+            m.voiceNote?.let { note ->
+                Text(note, style = Brand.small, color = c.grey)
+                if (m.voiceModel != null && !m.voiceFetching) ChipButton("mic", "Get the voice model") { m.fetchVoiceModel() }
             }
             // Sealed folder, Backup and Computers at the top, so none is a scroll away.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

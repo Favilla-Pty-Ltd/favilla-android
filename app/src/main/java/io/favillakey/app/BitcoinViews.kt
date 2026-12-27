@@ -415,7 +415,7 @@ private fun BtcWalletPage(w: BitcoinWallet) {
                 val u = v!!.unconfirmed
                 Text("${if (u > 0) "+" else "−"}${Amount.sats(kotlin.math.abs(u))} sats unconfirmed", style = Brand.small, color = c.brass)
             }
-            if (!BitcoinStore.syncBusy) BitcoinStore.syncError?.let { Text(it, style = Brand.small, color = c.danger) }
+            if (!BitcoinStore.syncBusy) SyncErrorLine()
             // In plain view: a multisig whose setup is not finished (not added on its KEYs, or not tested).
             if (d?.isMultisig == true && (!w.registered || w.tested == false)) {
                 val shape = RoundedCornerShape(14.dp)
@@ -469,7 +469,7 @@ private fun syncedText(w: BitcoinWallet): String {
 private fun WalletStatus(w: BitcoinWallet, ctx: android.content.Context) {
     val c = Brand.c
     SyncChip(w, ctx)
-    if (!BitcoinStore.syncBusy) BitcoinStore.syncError?.let { Text(it, style = Brand.small, color = c.danger) }
+    if (!BitcoinStore.syncBusy) SyncErrorLine()
     if (BitcoinStore.live) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(c.good))
         Text("Live" + (BitcoinStore.liveNote?.let { " · $it" } ?: ""), style = Brand.small, color = c.good)
@@ -1154,5 +1154,18 @@ private fun PasteField(value: String, onChange: (String) -> Unit) {
                 }
             },
         )
+    }
+}
+
+
+/** The sync's error, and behind it (a tap) each server tried and why, in plain words (firmware issue #166). */
+@Composable
+fun SyncErrorLine() {
+    val c = Brand.c
+    val e = BitcoinStore.syncError ?: return
+    var open by remember(e) { mutableStateOf(false) }
+    Column(Modifier.clickable(enabled = BitcoinStore.syncReasons.isNotEmpty()) { open = !open }) {
+        Text(e, style = Brand.small, color = c.danger)
+        if (open) for (r in BitcoinStore.syncReasons) Text(r, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp))
     }
 }

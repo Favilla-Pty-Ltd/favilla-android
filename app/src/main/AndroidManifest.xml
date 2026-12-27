@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- The Nostr client: relays and media over the phone's own internet; the KEY on the local network over plain HTTP (the Wi-Fi route, local addresses only). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- To say, when a connection fails, whether the phone has a network, a VPN or Private DNS (firmware issue #166). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Reading the KEY's QR codes in BITCOIN mode (wallet export, signed PSBT). -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -24,6 +26,11 @@
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
+        </intent>
+        <!-- To see the phone's speech services (firmware issue #166): which there are, and whether one can be
+             used that holds no INTERNET permission. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
 
@@ -59,6 +66,7 @@
             <!-- A file shared to Favilla from another app is sealed into the open folder. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>

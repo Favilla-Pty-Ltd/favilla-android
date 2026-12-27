@@ -37,6 +37,9 @@ sleep 25
 adb exec-out screencap -p > shots/nostr.png
 adb logcat -d | grep -i -E "chromium|FavillaClient" | grep -v -i "gpu\|vulkan\|egl" | tail -40 || true
 
+# The sealed folder across an activity stop and start (firmware issue #166).
+bash scripts/folder_test.sh; FOLDER=$?
+
 # Anything the app logged or crashed with during the runs.
 adb logcat -d -s AndroidRuntime:E | tail -60 || true
 
@@ -45,3 +48,4 @@ for f in shots/*.png; do
   convert "$f" -resize 540x -quality 70 "${f%.png}.jpg"
   echo "SHOT-BEGIN $(basename "${f%.png}")"; base64 -w 0 "${f%.png}.jpg" | fold -w 2000; echo; echo "SHOT-END"
 done
+exit ${FOLDER:-0}

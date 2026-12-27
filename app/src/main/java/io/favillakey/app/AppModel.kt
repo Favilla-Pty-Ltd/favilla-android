@@ -42,6 +42,7 @@ class AppModel(private val ctx: Context) {
     }
     /** For the pieces that run beside the model (the browser link). */
     val appContext: Context get() = ctx.applicationContext ?: ctx
+    init { VaultRelay.appContext = ctx.applicationContext ?: ctx }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     val demo: String? get() = Demo.mode
 
@@ -156,7 +157,8 @@ class AppModel(private val ctx: Context) {
     var vaultNote by mutableStateOf<String?>(null)      // why the KEY gave no backup state
     private var lastAsk = 0
     private var lastAskAt = 0L
-    var pendingShare by mutableStateOf<android.net.Uri?>(null)
+    /** Files that could not be sealed yet (no folder, or one with no way in while locked): sealed after the next open. */
+    var pendingShares by mutableStateOf<List<android.net.Uri>>(emptyList())
 
     // Import
     var importPlan by mutableStateOf<io.favillakey.protocol.VaultImport.Plan?>(null)
@@ -283,20 +285,47 @@ class AppModel(private val ctx: Context) {
     /** Voice sign-in (TYPE_LOGIN): recognise the spoken site name on the device,
      *  then have the KEY find the login and type it on the computer. Mirrors the
      *  iPhone app; the voice never leaves the phone. */
+    /** False on a phone with no on-device speech service: the search bar has no mic there. Sample runs show it. */
+    val voiceOffered: Boolean by lazy {
+        if (demo != null) true
+        else if (VoiceSignIn.way(ctx) !is VoiceSignIn.Way.None) true
+        else { for (l in VoiceSignIn.report(ctx)) KeyClient.log(l); KeyClient.log("voice: no speech service without INTERNET: the mic is not shown"); false }
+    }
+    /** The mic is open: the search bar says so. */
+    var listening by mutableStateOf(false)
+    /** Under the search bar: what the mic needs (a voice model to fetch), or how fetching it is going. */
+    var voiceNote by mutableStateOf<String?>(null)
+    /** The language whose on-device voice model can be fetched, when the phone has none that fits. */
+    var voiceModel by mutableStateOf<String?>(null)
+    var voiceFetching by mutableStateOf(false)
+
     fun voiceSignIn() {
         if (demo != null) { notice = "Sample data: no KEY is asked."; return }
-        if (job?.isActive == true) return
+        if (job?.isActive == true || listening) return
         withMic {
             scope.launch {
-                loading = "Listening"; error = null; notice = null
+                listening = true; error = null; notice = null; voiceNote = null; voiceModel = null
                 val name: String? = try {
-                    AppChannel.spokenName(VoiceSignIn.listen(ctx))
-                } catch (e: VoiceSignIn.VoiceFailure) { loading = null; error = e.text; return@launch
-                } catch (e: Exception) { loading = null; error = "Voice sign-in couldn't start."; return@launch }
-                loading = null
+                    AppChannel.spokenName(VoiceSignIn.listen(ctx) { KeyClient.log(it) })
+                } catch (e: VoiceSignIn.NeedsModel) { listening = false; voiceNote = e.text; voiceModel = e.tag; return@launch
+                } catch (e: VoiceSignIn.VoiceFailure) { listening = false; error = e.text; return@launch
+                } catch (e: Exception) { listening = false; error = "Voice sign-in couldn't start."; return@launch }
+                listening = false
                 if (name == null) { error = "Didn't catch a site name. Try: sign in to Forge PC."; return@launch }
                 typeLoginRun(name)
             }
+        }
+    }
+
+    /** The owner's tap: the phone fetches its own on-device voice model. Favilla sends nothing. */
+    fun fetchVoiceModel() {
+        val tag = voiceModel ?: return
+        if (voiceFetching) return
+        voiceFetching = true; voiceNote = "Asking the phone to fetch the voice model for ${VoiceSignIn.name(tag)}"
+        scope.launch {
+            val got = VoiceSignIn.fetchModel(ctx, tag) { voiceNote = it }
+            voiceFetching = false
+            if (got) voiceModel = null
         }
     }
 
@@ -334,7 +363,7 @@ class AppModel(private val ctx: Context) {
     // ---- sealed folder
 
     fun openFolder() { folderShown = true; folder.lockIfIdle() }
-    fun closeFolder() { folderShown = false; folder.lock(); folder.cleanExports(); pendingShare = null }
+    fun closeFolder() { folderShown = false; folder.lock(); folder.cleanExports() }
 
     /** Ask the KEY (VAULT PIN in, ENTER pressed) and open or make the folder. */
     fun folderUnlock() {
@@ -343,27 +372,30 @@ class AppModel(private val ctx: Context) {
             try {
                 vaultOnly(hello)
                 val answers = ch.folderOpen(p.challenges) { asking = "Press ENTER on the KEY to open the sealed folder" }
-                if (folder.finish(p, answers)) sealPendingShare()
+                if (folder.finish(p, answers)) sealPending()
             } catch (e: KeyFailure) { folder.failed(e.text) }
         }
     }
 
+    /** Files from Favilla's own picker. The folder may have locked meanwhile: they are sealed all the same, or kept. */
     fun sealFolderFiles(uris: List<android.net.Uri>) {
         if (uris.isEmpty()) return
-        scope.launch { folder.add(uris) }
+        scope.launch { keep(folder.add(uris)) }
     }
 
-    /** A file shared into Favilla: seal it if the folder is open, else remember it. */
-    fun onShared(uri: android.net.Uri) {
-        pendingShare = uri
+    /** Files shared into Favilla, one or several: sealed at once, open or locked. */
+    fun onShared(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
         screen = Screen.Vault
         folderShown = true
-        if (folder.phase == FolderStore.Phase.OPEN) sealPendingShare()
+        scope.launch { keep(folder.add(uris)) }
     }
-    private fun sealPendingShare() {
-        val u = pendingShare ?: return
-        pendingShare = null
-        scope.launch { folder.add(listOf(u)) }
+    private fun keep(left: List<android.net.Uri>) { if (left.isNotEmpty()) pendingShares = pendingShares + left }
+    private fun sealPending() {
+        val all = pendingShares
+        if (all.isEmpty()) return
+        pendingShares = emptyList()
+        scope.launch { keep(folder.add(all)) }
     }
 
     fun shareExport(item: FolderStore.Item) {
