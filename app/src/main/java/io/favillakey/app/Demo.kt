@@ -46,9 +46,15 @@ object Demo {
             name.startsWith("vault") -> {
                 m.screen = Screen.Vault
                 if (name == "vault-sheet") m.open = Accounts.page(accounts).logins.first { it.site == "cloud.example.io" }
+                // A login's page (firmware issue #167): something to fix, nothing to fix, and the pages under it.
+                if (name == "vault-sheet-ok") m.open = Accounts.page(accounts).logins.firstOrNull { val h = it.login?.health; h != null && h.hasCode && !io.favillakey.protocol.KeyMenu.Login.passwordState(h.breached, h.reused, h.strength).second } ?: Accounts.page(accounts).logins.first()
+                if (name == "vault-sheet-fix") m.open = Accounts.page(accounts).logins.firstOrNull { val h = it.login?.health; h != null && !h.hasCode && io.favillakey.protocol.KeyMenu.Login.passwordState(h.breached, h.reused, h.strength).second } ?: Accounts.page(accounts).logins.first()
+                if (name == "vault-change-site") { m.open = Accounts.page(accounts).logins.first(); m.loginSub = "change" }
+                if (name == "vault-add-code") { m.open = Accounts.page(accounts).logins.first(); m.loginSub = "code" }
+                if (name == "vault-edit") { m.open = Accounts.page(accounts).logins.first(); m.loginSub = "edit" }
                 if (name == "vault-tidy") m.dup = AppChannel.DupCount(4, 1, 0)
                 if (name == "vault-add") m.adding = true
-                if (name == "vault-websites") m.open = Accounts.page(accounts).logins.first()
+                if (name == "vault-websites") { m.open = Accounts.page(accounts).logins.first(); m.loginSub = "websites" }
                 if (name == "vault-folder-locked") m.folderShown = true
                 if (name == "vault-change" || name == "vault-change-key") { m.open = Accounts.page(accounts).logins.first { it.site == "cloud.example.io" }; m.changing = true }
                 if (name == "vault-asking") m.asking = "Hold ENTER on the KEY to save example.com"

@@ -72,4 +72,23 @@ class KeyMenuTest {
         assertTrue(all.none { it.lowercase().contains("cosigner") })
         assertTrue(KeyMenu.GUIDED && KeyMenu.shareThisKey.endsWith("1 Share this KEY"))
     }
+
+    /** A login's page (firmware issue #167). The same checks as the iPhone app's. */
+    @Test fun aLoginsPage() {
+        val L = KeyMenu.Login; val C = KeyMenu.ChangeLink
+        assertEquals(listOf("Vault", "Codes", "Add a code", "Scan QR"), L.addCodePath)
+        assertEquals("On your KEY: Vault, then Codes, then Add a code, then Scan QR.", L.addCodeSpoken)
+        assertEquals(listOf("Sign in on the site and open its change password page.", "Tap the new password box. Choose Favilla, then New password for this site.", "Hold ENTER on your KEY. It makes the new password and saves it."), L.changeSteps(false))
+        assertEquals(listOf("Sign in on the site and open its change password page.", "Come back to Favilla and choose Make the new password. Hold ENTER on your KEY: it makes the new password and saves it.", "Paste it into the site's new password box. Favilla copies it for 2 minutes."), L.changeSteps(true))
+        assertEquals("Seen in a breach" to true, L.passwordState(true, true, 1)); assertEquals("Reused on another login" to true, L.passwordState(false, true, 3)); assertEquals("Weak" to true, L.passwordState(false, false, 1))
+        assertEquals("Strong" to false, L.passwordState(false, false, 3)); assertEquals("Fair" to false, L.passwordState(false, false, 2)); assertEquals("Not scored" to false, L.passwordState(false, false, 0))
+        assertEquals("Seen in one", L.breachState(true, true)); assertEquals("None found", L.breachState(false, true)); assertEquals("Not checked", L.breachState(false, false))
+        assertEquals("Only example.com", L.websitesState("example.com", 1, 0)); assertEquals("2 websites, 1 passkey", L.websitesState("example.com", 2, 1))
+        assertEquals("1 website, 2 passkeys", L.websitesState("example.com", 1, 2)); assertEquals("3 websites", L.websitesState("example.com", 3, 0))
+        assertEquals("example.com", C.host("Example.com")); assertEquals("www.example.com", C.host("https://www.example.com/login?x=1"))
+        assertEquals(null, C.host("Forge PC")); assertEquals(null, C.host("localhost")); assertEquals("a.com", C.host("a.com/../b")); assertEquals("a.com", C.host("user@evil.com@a.com"))
+        assertEquals("https://example.com/.well-known/change-password", C.wellKnown("example.com")); assertEquals("https://example.com/", C.site("example.com"))
+        assertEquals("https://example.com/.well-known/resource-that-should-not-exist-whose-status-code-should-not-be-200", C.madeUp("example.com"))
+        assertEquals(true, C.served(200, 404)); assertEquals(false, C.served(200, 200)); assertEquals(false, C.served(404, 404)); assertEquals(false, C.served(200, null)); assertEquals(false, C.served(null, 404))
+    }
 }

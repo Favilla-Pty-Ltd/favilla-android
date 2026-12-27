@@ -119,4 +119,58 @@ object KeyMenu {
         Row.Add -> if (guided) "Bitcoin > Wallets > Set up multisig > 2 Add the wallet" else "Bitcoin > Wallets > Import multisig"
         Row.Watch -> if (guided) "Bitcoin > Wallets > Single-sig > Watch-only key" else "Bitcoin > Wallets > Single-sig > Export watch-only"
     }
+
+    // ---- a login's page (firmware issue #167). = KeyMenu.Login and KeyMenu.ChangeLink in the iPhone app.
+
+    object Login {
+        /** Where the KEY scans a site's two-factor QR. */
+        val addCodePath = listOf("Vault", "Codes", "Add a code", "Scan QR")
+        val addCodeSpoken: String get() = "On your KEY: " + addCodePath.joinToString(", then ") + "."
+        val addCodeSteps = listOf("On the site, turn on two-factor with an authenticator app.", "Scan the QR code it shows with your KEY.")
+        /** Change password goes through the site first. The iPhone's way in is its sign-in sheet. This app has no
+         *  new password from a form yet (PARITY.md), so its steps go by the app: the KEY makes the password, the
+         *  app copies it, the owner pastes it into the site. */
+        fun changeSteps(android: Boolean): List<String> = if (android) listOf(
+            "Sign in on the site and open its change password page.",
+            "Come back to Favilla and choose Make the new password. Hold ENTER on your KEY: it makes the new password and saves it.",
+            "Paste it into the site's new password box. Favilla copies it for 2 minutes.")
+        else listOf(
+            "Sign in on the site and open its change password page.",
+            "Tap the new password box. Choose Favilla, then New password for this site.",
+            "Hold ENTER on your KEY. It makes the new password and saves it.")
+        const val KEEPS_OLD = "The KEY keeps the old one until the new one works"
+        const val FOOT = "Nothing changes until you hold ENTER on the KEY"
+        /** Under "Change password": what is wrong (urgent), or how good it is. `strength` is the KEY's 0 to 3. */
+        fun passwordState(breached: Boolean, reused: Boolean, strength: Int): Pair<String, Boolean> = when {
+            breached -> "Seen in a breach" to true
+            reused -> "Reused on another login" to true
+            strength == 1 -> "Weak" to true
+            else -> (if (strength == 3) "Strong" else if (strength == 2) "Fair" else "Not scored") to false
+        }
+        fun breachState(breached: Boolean, checked: Boolean): String = if (breached) "Seen in one" else if (checked) "None found" else "Not checked"
+        fun websitesState(site: String, websites: Int, passkeys: Int): String {
+            val w = if (websites <= 1) (if (passkeys == 0) "Only $site" else "1 website") else "$websites websites"
+            return if (passkeys == 0) w else "$w, $passkeys passkey" + (if (passkeys == 1) "" else "s")
+        }
+    }
+
+    /** OPEN on the Change password page: the site's own change-password address where it serves one, else the site. */
+    object ChangeLink {
+        fun host(site: String): String? {
+            var s = site.trim().lowercase()
+            for (p in listOf("https://", "http://")) if (s.startsWith(p)) s = s.substring(p.length)
+            s = s.takeWhile { it != '/' && it != '?' && it != '#' }
+            s = s.substringAfterLast('@')
+            if (!s.contains('.') || s.startsWith('.') || s.endsWith('.')) return null
+            if (!s.all { it.isLetterOrDigit() || it == '.' || it == '-' || it == ':' }) return null
+            return s
+        }
+        fun site(host: String) = "https://$host/"
+        fun wellKnown(host: String) = "https://$host/.well-known/change-password"
+        /** A path no site has: a site that answers "found" to it answers "found" to anything. */
+        fun madeUp(host: String) = "https://$host/.well-known/resource-that-should-not-exist-whose-status-code-should-not-be-200"
+        /** The two answers' status codes after redirects; null for no answer. */
+        fun served(wellKnown: Int?, madeUp: Int?): Boolean =
+            wellKnown != null && madeUp != null && wellKnown in 200..299 && madeUp !in 200..299
+    }
 }

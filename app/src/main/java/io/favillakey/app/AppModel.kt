@@ -100,6 +100,9 @@ class AppModel(private val ctx: Context) {
 
     /** A login's page is showing Change password (firmware issue #133). Declared before init: a sample run sets it. */
     var changing by mutableStateOf(false)
+    /** The page under a login's page that is open (firmware issue #167): "change", "code", "websites", "edit", or null. */
+    var loginSub by mutableStateOf<String?>(null)
+    var opening by mutableStateOf(false)
 
     // The browser link (firmware issue #136, 21 Dec 2026): sign up, change a password or sign in on a computer
     var linkShown by mutableStateOf(false)
@@ -256,6 +259,25 @@ class AppModel(private val ctx: Context) {
     /// The privacy policy, in the in-app browser. Needs no KEY (firmware issue #157).
     fun openPrivacy() = openSite(PRIVACY_URL)
 
+    /** OPEN on the Change password page (firmware issue #167): the site's own change-password address where it
+     *  serves one, else the site itself. A site that answers "found" to a made-up path is not believed. Asked
+     *  only on this tap, of the site about to be opened; no cookies, nothing kept, nothing logged. */
+    fun openChangePage(host: String) {
+        if (opening) return
+        opening = true
+        scope.launch {
+            val http = okhttp3.OkHttpClient.Builder().callTimeout(4, java.util.concurrent.TimeUnit.SECONDS).build()
+            suspend fun status(url: String): Int? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                try { http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { it.code } } catch (e: Exception) { null }
+            }
+            val real = async { status(io.favillakey.protocol.KeyMenu.ChangeLink.wellKnown(host)) }
+            val fake = async { status(io.favillakey.protocol.KeyMenu.ChangeLink.madeUp(host)) }
+            val served = io.favillakey.protocol.KeyMenu.ChangeLink.served(real.await(), fake.await())
+            opening = false
+            openSite(if (served) io.favillakey.protocol.KeyMenu.ChangeLink.wellKnown(host) else io.favillakey.protocol.KeyMenu.ChangeLink.site(host))
+        }
+    }
+
     private fun openSite(site: String) {
         val url = if (site.startsWith("http")) site else "https://$site"
         val uri = try { android.net.Uri.parse(url) } catch (e: Exception) { return }
@@ -406,7 +428,7 @@ class AppModel(private val ctx: Context) {
         vaultOnly(hello)
         val body = AppChannel.pwDeleteBody(listOf(e.id ?: throw KeyFailure("This entry has no id."))) ?: throw KeyFailure("This entry can't be deleted from here.")
         onKey(ch, "Hold ENTER on the KEY to delete ${e.site}", AppChannel.C_PW_DELETE, body, AppChannel::pwStatusText)
-        open = null
+        open = null; loginSub = null
         notice = "Deleted from your KEY."
         readList(ch)
     }
@@ -459,8 +481,11 @@ class AppModel(private val ctx: Context) {
                 second = true
                 onKey(ch, "The KEY is already keeping an old copy for this login. Hold ENTER again to save this one without a second copy.", AppChannel.C_PW_SAVE, body(null), AppChannel::pwStatusText)
             }
-            changing = false; made = ""
+            // A password the KEY made has to reach the site: copied for 2 minutes, to paste there.
+            val wasMade = made.isNotEmpty() && made == pass
+            changing = false; made = ""; loginSub = null
             var n = "The KEY has the new password for ${e.site}."
+            if (wasMade) { copy(pass); n += " It is copied for 2 minutes: paste it into the site's new password box." }
             if (keepOld) n += if (second) " The old copy it was already keeping is still there until you tap NEW ONE WORKS." else " It is keeping the old one until you tap NEW ONE WORKS on this page."
             if (pasted && clearClipboardIf(pass)) n += " The pasted password has been cleared from this phone's clipboard."
             notice = n
@@ -489,7 +514,7 @@ class AppModel(private val ctx: Context) {
         run("Asking the KEY") { ch, hello ->
             vaultOnly(hello)
             onKey(ch, "Hold ENTER on the KEY to save the change to ${site.trim()}", AppChannel.C_PW_SAVE, body, AppChannel::pwStatusText)
-            open = null; made = ""
+            open = null; loginSub = null; made = ""
             notice = "Change saved on your KEY."
             readList(ch)
         }

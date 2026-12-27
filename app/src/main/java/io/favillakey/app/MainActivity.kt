@@ -165,6 +165,7 @@ class MainActivity : ComponentActivity() {
                         model.browsersShown -> model.browsersShown = false
                         model.linkShown -> model.closeLink()
                         model.changing -> model.changing = false
+                        model.open != null && model.loginSub != null -> model.loginSub = null
                         model.open != null -> model.open = null
                         model.adding -> model.adding = false
                         model.screen == Screen.Bitcoin && BitcoinStore.infoFor != null -> BitcoinStore.infoFor = null

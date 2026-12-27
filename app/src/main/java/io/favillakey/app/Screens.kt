@@ -3,6 +3,8 @@
 // and of App/AccountsView.swift (one account, one row; a login's page).
 package io.favillakey.app
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -160,7 +162,7 @@ fun VaultScreen(m: AppModel) {
                     androidx.compose.foundation.text.BasicTextField(query, { query = it }, singleLine = true, textStyle = Brand.font(17).copy(color = c.ink),
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(c.brass), modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search your logins" })
                 }
-                if (m.voiceOffered) Box(Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).background(if (m.listening) c.brass else androidx.compose.ui.graphics.Color.Transparent).clickable(enabled = !m.busy && !m.listening) { m.voiceSignIn() }.semantics { contentDescription = if (m.listening) "Listening" else "Say a login" }, contentAlignment = Alignment.Center) { MenuIcon("mic", if (m.listening) c.bg else c.brass, 20.dp) }
+                if (m.voiceOffered) Box(Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).background(if (m.listening) c.brass else Color.Transparent).clickable(enabled = !m.busy && !m.listening) { m.voiceSignIn() }.semantics { contentDescription = if (m.listening) "Listening" else "Say a login" }, contentAlignment = Alignment.Center) { MenuIcon("mic", if (m.listening) c.bg else c.brass, 20.dp) }
             }
             // What the mic needs, where the owner is looking (firmware issue #166).
             m.voiceNote?.let { note ->
@@ -387,139 +389,236 @@ fun BackupScreen(m: AppModel) {
 fun dateText(unix: Long): String? =
     if (unix <= 0) null else SimpleDateFormat("d MMM yyyy", Locale.forLanguageTag("en-AU")).format(Date(unix * 1000))
 
+/** One action on a login's page (firmware issue #167): its icon, its name, its state under it. */
+@Composable
+private fun LoginRow(icon: String, title: String, sub: String? = null, subColor: Color = Brand.c.grey, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val c = Brand.c
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) { MenuIcon(icon, if (danger) c.danger else c.brass, 21.dp) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = Brand.font(17, FontWeight.SemiBold), color = if (danger) c.danger else c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub != null) Text(sub, style = Brand.font(14), color = subColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (!danger || sub != null) MenuIcon("right", c.grey, 16.dp)
+    }
+}
+
+@Composable
+private fun LoginGroup(urgent: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val c = Brand.c
+    val shape = RoundedCornerShape(16.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(c.card).border(1.dp, if (urgent) c.danger else c.line, shape), content = content)
+}
+
+@Composable
+private fun NumberedSteps(steps: List<String>) {
+    val c = Brand.c
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        for ((i, t) in steps.withIndex()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Box(Modifier.size(32.dp).border(1.dp, c.brass, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) { Text("${i + 1}", style = Brand.font(16, FontWeight.SemiBold), color = c.brass) }
+            Text(t, style = Brand.font(16), color = c.ink, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun FootLine() {
+    val c = Brand.c
+    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp).semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        MenuIcon("lock", c.grey, 14.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(KeyMenu.Login.FOOT, style = Brand.font(14), color = c.grey)
+    }
+}
+
+/**
+ * A login's page (firmware issue #167, the owner's design): every action is a row in plain view with its state
+ * under it. Change password goes through the site first; Add a sign-in code, Websites and Edit details are
+ * pages of their own (`m.loginSub`). = AccountSheet in the iPhone app's App/AccountsView.swift.
+ */
 @Composable
 fun AccountPage(m: AppModel, r: Accounts.Row) {
     val c = Brand.c
     val e = r.login
     val h = e?.health
     var sure by remember(r.site, r.user) { mutableStateOf(false) }
-    var editing by remember(r.site, r.user) { mutableStateOf(false) }
     var newWebsite by remember(r.site, r.user) { mutableStateOf("") }
-    var webOpen by remember(r.site, r.user) { mutableStateOf(Demo.mode == "vault-websites") }     // the Websites drop-down (firmware issue #165)
-    var moreOpen by remember(r.site, r.user) { mutableStateOf(false) }                            // the Details drop-down
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-        Row(Modifier.padding(vertical = 14.dp)) { BackRound("Back to the Vault") { m.changing = false; m.open = null } }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            SiteTile(r.site, 66.dp)
-            Column {
-                Text(r.site, style = Brand.font(24, FontWeight.Bold), color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (r.user.isNotEmpty()) Text(r.user, style = Brand.font(16), color = c.grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                e?.let { dateText(it.updated) }?.let { Text("Updated $it", style = Brand.small, color = c.faint) }
+    val sub = if (e == null) null else m.loginSub
+    fun back() { when { m.changing -> { m.changing = false; m.made = "" }; m.loginSub != null -> m.loginSub = null; else -> m.open = null } }
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+                Box(Modifier.align(Alignment.CenterStart)) { BackRound(if (sub == null && !m.changing) "Back to the Vault" else "Back") { back() } }
+                Box(Modifier.align(Alignment.Center)) { Lockup(mark = 20, word = 15) }
             }
-        }
-        Spacer(Modifier.height(18.dp))
-        if (e != null && m.changing) { ChangePassword(m, e); return@Column }
-        if (e != null && editing) {
-            var site by remember(r.site, r.user) { mutableStateOf(e.site) }
-            var user by remember(r.site, r.user) { mutableStateOf(e.user) }
-            var note by remember(r.site, r.user) { mutableStateOf("") }
-            SectionLabel("Edit", color = c.grey, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
-            Card {
-                Field("Site", site, { site = it }, hint = "example.com")
-                Spacer(Modifier.height(14.dp))
-                Field("Username", user, { user = it }, hint = "you@example.com")
-                Spacer(Modifier.height(14.dp))
-                Field("Note", note, { note = it }, hint = "Leave blank to keep the current one")
+            if (e != null && m.changing) { ChangePassword(m, e); return@Column }
+            if (e != null && sub == "change") {
+                // Change password goes through the site first (the owner: the real way is through the site's account).
+                val host = KeyMenu.ChangeLink.host(e.site)
+                Text("Change password", style = Simple.title, color = c.ink, modifier = Modifier.padding(bottom = 20.dp))
+                NumberedSteps(KeyMenu.Login.changeSteps(android = true))
+                Spacer(Modifier.height(20.dp))
+                if (host != null) { BrandButton(if (m.opening) "OPENING" else "OPEN " + host.uppercase(), enabled = !m.opening) { m.openChangePage(host) }; Spacer(Modifier.height(10.dp)) }
+                BrandButton("MAKE THE NEW PASSWORD", filled = host == null, enabled = !m.busy) { m.error = null; m.notice = null; m.made = ""; m.changing = true; m.makePassword() }
+                Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    MenuIcon("refresh", c.grey, 14.dp); Spacer(Modifier.width(8.dp))
+                    Text(KeyMenu.Login.KEEPS_OLD, style = Brand.font(14), color = c.grey)
+                }
+                Messages(m, Modifier.padding(top = 14.dp))
+                Spacer(Modifier.height(24.dp))
+                LoginGroup { LoginRow("checkcircle", "Already changed it on the site?", "Save the new password to your KEY", enabled = !m.busy) { m.error = null; m.notice = null; m.made = ""; m.changing = true } }
+                Spacer(Modifier.height(24.dp))
+                return@Column
             }
-            // One way to change a password (firmware issue #133): its own page, which keeps the old one until the new one works.
-            Text("To change this login's password, cancel this and choose Change password.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 12.dp))
-            m.loading?.let { Text(it, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 14.dp)) }
-            m.asking?.let { Spacer(Modifier.height(14.dp)); AskingCard(it) }
-            Messages(m, Modifier.padding(top = 14.dp))
-            Spacer(Modifier.height(14.dp))
-            BrandButton("SAVE THE CHANGE ON THE KEY", enabled = !m.busy && site.isNotBlank()) { m.editLogin(e, site, user, note) }
-            Spacer(Modifier.height(10.dp))
-            BrandButton("CANCEL", filled = false, enabled = !m.busy) { editing = false; m.made = "" }
-            Spacer(Modifier.height(32.dp))
-            return@Column
-        }
-        if (e != null) {
-            BrandButton(if (m.busy) "ASKING THE KEY" else "SIGN IN ON THE SITE", enabled = !m.busy) { m.signIn(e) }
-            // In plain view: what is wrong with this password. The rest is under Details.
-            if (h?.breached == true) { Spacer(Modifier.height(12.dp)); WarnCard("Seen in a breach", "Change this password.") }
-            if (h?.reused == true) { Spacer(Modifier.height(12.dp)); WarnCard("Reused", "Another login on the KEY has the same password.") }
-            if (h?.strength == 1) { Spacer(Modifier.height(12.dp)); WarnCard("Weak", "Short or guessable. Make a strong one.") }
-            Spacer(Modifier.height(12.dp))
-            SimpleRow("pencil", "Change the password", "Type or paste a new one, or make one", big = false) { m.error = null; m.notice = null; m.made = ""; m.changing = true }
-        }
-        m.loading?.let { Text(it, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 14.dp)) }
-        m.asking?.let { Spacer(Modifier.height(14.dp)); AskingCard(it) }
-        Messages(m, Modifier.padding(top = 14.dp))
-
-        if (r.passkeys.isNotEmpty()) {
-            SectionLabel("Passkeys", color = c.grey, modifier = Modifier.padding(top = 22.dp, bottom = 10.dp))
-            Card(padding = 0.dp) {
-                for ((i, k) in r.passkeys.withIndex()) {
-                    if (i > 0) Hairline()
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Icon(Glyph.Key, c.brass, 22.dp)
-                        Column(Modifier.weight(1f)) {
-                            Text(k.user.ifEmpty { r.user.ifEmpty { "Passkey" } }, style = Brand.font(16), color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("On ${k.site} · id ending " + (k.credentialId?.takeLast(3)?.joinToString("") { "%02x".format(it.toInt() and 0xFF) } ?: "?"), style = Brand.small, color = c.grey)
+            if (e != null && sub == "code") {
+                Text("Add a sign-in code", style = Simple.title, color = c.ink, modifier = Modifier.padding(bottom = 20.dp))
+                NumberedSteps(KeyMenu.Login.addCodeSteps)
+                Spacer(Modifier.height(20.dp))
+                // The KEY's own path, as words: VAULT > CODES > ADD A CODE > SCAN QR.
+                val strip = RoundedCornerShape(16.dp)
+                Column(Modifier.fillMaxWidth().clip(strip).background(Color.Black).border(1.dp, Color(0xFF3A3732), strip).padding(horizontal = 12.dp, vertical = 14.dp)
+                    .clearAndSetSemantics { contentDescription = KeyMenu.Login.addCodeSpoken }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("ON YOUR KEY", style = Brand.font(13, FontWeight.SemiBold, 1.5), color = Color(0xFFC9A45C))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        val path = KeyMenu.Login.addCodePath
+                        for ((i, name) in path.withIndex()) {
+                            if (i > 0) MenuIcon("right", Color(0xFF8C857C), 14.dp)
+                            val last = i == path.size - 1
+                            Text(name, style = Brand.font(14, FontWeight.SemiBold), color = if (last) Color(0xFF0E0D0C) else Color(0xFFF4F2EE), maxLines = 1, softWrap = false,
+                                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (last) Color(0xFFC9A45C) else Color(0xFF1A1817)).padding(horizontal = 9.dp, vertical = 8.dp))
                         }
                     }
                 }
+                Spacer(Modifier.height(24.dp))
+                return@Column
             }
-        }
-        val also = e?.websites
-        if (e != null && e.sited) {
-            Spacer(Modifier.height(12.dp))
-            DropHeader("globe", "Websites", webOpen) { webOpen = !webOpen }
-        }
-        if (e != null && e.sited && webOpen) {
-            Spacer(Modifier.height(8.dp))
-            Card {
-                Text(e.site, style = Brand.font(16), color = c.ink)
-                if (also == null) Text("The KEY hasn't read this login's other websites since it was unlocked.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 6.dp))
-                else for (w in also) {
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(w, style = Brand.font(16), color = c.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("Remove", style = Brand.small, color = c.brass,
-                            modifier = Modifier.clickable(enabled = !m.busy) { m.also(false, e, w) }.padding(start = 12.dp, top = 4.dp, bottom = 4.dp))
+            if (e != null && sub == "websites") {
+                Text(if (r.passkeys.isEmpty()) "Websites" else "Websites and passkeys", style = Simple.title, color = c.ink, modifier = Modifier.padding(bottom = 16.dp))
+                if (r.passkeys.isNotEmpty()) {
+                    SectionLabel("Passkeys", color = c.grey, modifier = Modifier.padding(bottom = 10.dp))
+                    Card(padding = 0.dp) {
+                        for ((i, k) in r.passkeys.withIndex()) {
+                            if (i > 0) Hairline()
+                            Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Icon(Glyph.Key, c.brass, 22.dp)
+                                Column(Modifier.weight(1f)) {
+                                    Text(k.user.ifEmpty { r.user.ifEmpty { "Passkey" } }, style = Brand.font(16), color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("On ${k.site} · id ending " + (k.credentialId?.takeLast(3)?.joinToString("") { "%02x".format(it.toInt() and 0xFF) } ?: "?"), style = Brand.small, color = c.grey)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                }
+                SectionLabel("Websites", color = c.grey, modifier = Modifier.padding(bottom = 10.dp))
+                val also = e.websites
+                Card {
+                    Text(e.site, style = Brand.font(16), color = c.ink)
+                    if (!e.sited || also == null) Text("The KEY hasn't read this login's other websites since it was unlocked.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 6.dp))
+                    else for (w in also) {
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(w, style = Brand.font(16), color = c.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Remove", style = Brand.small, color = c.brass,
+                                modifier = Modifier.clickable(enabled = !m.busy) { m.also(false, e, w) }.padding(start = 12.dp, top = 4.dp, bottom = 4.dp))
+                        }
+                    }
+                    if (e.sited) {
+                        Spacer(Modifier.height(12.dp))
+                        Field("Add a website", newWebsite, { newWebsite = it }, hint = "another-name.com")
+                        Spacer(Modifier.height(10.dp))
+                        BrandButton("ADD ON THE KEY", filled = false, enabled = !m.busy && newWebsite.isNotBlank()) { m.also(true, e, newWebsite); newWebsite = "" }
+                        Text("One login covers all of these. Adding or removing a website holds ENTER on the KEY.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp))
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                Field("Add a website", newWebsite, { newWebsite = it }, hint = "another-name.com")
-                Spacer(Modifier.height(10.dp))
-                BrandButton("ADD ON THE KEY", filled = false, enabled = !m.busy && newWebsite.isNotBlank()) { m.also(true, e, newWebsite); newWebsite = "" }
-                Text("One login covers all of these. Adding or removing a website holds ENTER on the KEY.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp))
+                m.asking?.let { Spacer(Modifier.height(14.dp)); AskingCard(it) }
+                Messages(m, Modifier.padding(top = 14.dp))
+                Spacer(Modifier.height(24.dp))
+                return@Column
             }
-        }
-        val old = e?.let { m.oldCopy(it) }
-        if (old != null) {
-            // The KEY kept the old password on a change: one tap to say the new one works.
-            SectionLabel("Old password kept", modifier = Modifier.padding(top = 22.dp, bottom = 10.dp))
-            Card {
-                Text("You changed this password on the KEY. It kept the old one until you're sure the site took the new one.", style = Brand.body, color = c.ink)
-                Spacer(Modifier.height(12.dp))
-                BrandButton("NEW ONE WORKS", filled = false, enabled = !m.busy) { m.newOneWorks(old) }
+            if (e != null && sub == "edit") {
+                var site by remember(r.site, r.user) { mutableStateOf(e.site) }
+                var user by remember(r.site, r.user) { mutableStateOf(e.user) }
+                var note by remember(r.site, r.user) { mutableStateOf("") }
+                Text("Edit details", style = Simple.title, color = c.ink, modifier = Modifier.padding(bottom = 16.dp))
+                Card {
+                    Field("Site", site, { site = it }, hint = "example.com")
+                    Spacer(Modifier.height(14.dp))
+                    Field("Username", user, { user = it }, hint = "you@example.com")
+                    Spacer(Modifier.height(14.dp))
+                    Field("Note", note, { note = it }, hint = "Leave blank to keep the current one")
+                }
+                // Where the password came from, and its date (they were on the login's page until #167).
+                val from = when (h?.origin) { 3 -> "Imported from another password manager"; 1 -> "Made on this KEY"; else -> null }
+                val line = listOfNotNull(from, dateText(e.updated)?.let { "Updated $it" }).joinToString(" · ")
+                if (line.isNotEmpty()) Text(line, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 12.dp))
+                // One way to change a password (firmware issue #133): its own page, which keeps the old one until the new one works.
+                Text("To change this login's password, go back and choose Change password.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 12.dp))
+                m.loading?.let { Text(it, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 14.dp)) }
+                m.asking?.let { Spacer(Modifier.height(14.dp)); AskingCard(it) }
+                Messages(m, Modifier.padding(top = 14.dp))
+                Spacer(Modifier.height(14.dp))
+                BrandButton("SAVE THE CHANGE ON THE KEY", enabled = !m.busy && site.isNotBlank()) { m.editLogin(e, site, user, note) }
+                Spacer(Modifier.height(32.dp))
+                return@Column
             }
-        }
-        if (e != null) {
+
+            // The login itself.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                SiteTile(r.site, 56.dp)
+                Column {
+                    Text(r.site, style = Simple.title, color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (r.user.isNotEmpty()) Text(r.user, style = Brand.font(16), color = c.grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            if (e == null) {
+                Text("This account signs in with a passkey only. Passkeys are made and used from the site's own sign-in page.", style = Brand.small, color = c.grey)
+                Spacer(Modifier.height(32.dp))
+                return@Column
+            }
+            BrandButton(if (m.busy) "ASKING THE KEY" else "SIGN IN ON THE SITE", enabled = !m.busy) { m.signIn(e) }
+            m.loading?.let { Text(it, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 14.dp)) }
+            m.asking?.let { Spacer(Modifier.height(14.dp)); AskingCard(it) }
+            Messages(m, Modifier.padding(top = 14.dp))
+            val old = m.oldCopy(e)
+            if (old != null) {
+                // The KEY kept the old password on a change: one tap to say the new one works.
+                SectionLabel("Old password kept", modifier = Modifier.padding(top = 14.dp, bottom = 10.dp))
+                Card {
+                    Text("You changed this password on the KEY. It kept the old one until you're sure the site took the new one.", style = Brand.body, color = c.ink)
+                    Spacer(Modifier.height(12.dp))
+                    BrandButton("IT WORKS", filled = false, enabled = !m.busy) { m.newOneWorks(old) }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            val (state, urgent) = KeyMenu.Login.passwordState(h?.breached == true, h?.reused == true, h?.strength ?: 0)
+            fun change() { m.error = null; m.notice = null; m.made = ""; m.loginSub = "change" }
+            // Something to fix: Change password moves above the rest, with a red edge, and says which.
+            if (urgent) { LoginGroup(urgent = true) { LoginRow("alert", "Change password", state, subColor = c.danger) { change() } }; Spacer(Modifier.height(14.dp)) }
+            LoginGroup {
+                if (h?.hasCode == true) LoginRow("pin", "Get sign-in code", "From the KEY. Copied for 2 minutes", enabled = !m.busy) { m.copyCode(e) }
+                else LoginRow("pin", "Add a sign-in code", "For sites with two-factor") { m.loginSub = "code" }
+                if (!urgent) { Hairline(); LoginRow("key", "Change password", state, subColor = if (state == "Strong") c.good else c.grey) { change() } }
+                Hairline()
+                LoginRow("shield", "Check for breaches", KeyMenu.Login.breachState(h?.breached == true, h?.checked == true),
+                    subColor = if (h?.breached == true) c.danger else if (h?.checked == true) c.good else c.grey, enabled = !m.busy) { m.checkBreaches() }
+            }
+            Spacer(Modifier.height(14.dp))
+            LoginGroup {
+                LoginRow("globe", if (r.passkeys.isEmpty()) "Websites" else "Websites and passkeys",
+                    KeyMenu.Login.websitesState(e.site, 1 + (e.websites?.size ?: 0), r.passkeys.size)) { m.loginSub = "websites" }
+                Hairline()
+                LoginRow("pencil", "Edit details", "Site, username, note", enabled = !m.busy) { m.made = ""; m.loginSub = "edit" }
+                Hairline()
+                LoginRow("eye", "Show on the KEY", "The KEY's screen shows the password", enabled = !m.busy) { m.showOnKey(e) }
+                Hairline()
+                if (!sure) LoginRow("trash", "Delete from the KEY", danger = true, enabled = !m.busy) { sure = true }
+                else LoginRow("trash", "Tap again to delete", "Then hold ENTER on the KEY. It can't be undone", subColor = c.danger, danger = true, enabled = !m.busy) { sure = false; m.delete(e) }
+            }
             Spacer(Modifier.height(12.dp))
-            DropHeader("note", "Details", moreOpen) { moreOpen = !moreOpen }
         }
-        if (e != null && moreOpen) {
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Fact("Password", when (h?.strength) { 3 -> "Strong"; 2 -> "Fair"; 1 -> "Weak"; else -> "Not scored" }, h?.strength == 1, Modifier.weight(1f))
-                Fact("Breaches", if (h == null || !h.checked) "Not checked" else if (h.breached) "Seen in one" else "None found", h?.breached == true, Modifier.weight(1f))
-                Fact("Code", if (h?.hasCode == true) "Linked" else "None yet", false, Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(10.dp))
-            Card(padding = 0.dp) {
-                ListRow("Edit this login", "Change the site, username or note") { editing = true; m.made = "" }
-                Hairline()
-                ListRow("Show this login on the KEY", "The KEY's screen shows the password") { m.showOnKey(e) }
-                if (h?.hasCode == true) { Hairline(); ListRow("Copy the one-time code", "Cleared from the clipboard in 2 minutes") { m.copyCode(e) } }
-                Hairline()
-                if (!sure) ListRow("Delete from the KEY", danger = true) { sure = true }
-                else ListRow("Tap again to delete, then hold ENTER on the KEY", "It can't be undone", danger = true) { sure = false; m.delete(e) }
-            }
-        } else if (e == null) {
-            Text("This account signs in with a passkey only. Passkeys are made and used from the site's own sign-in page.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 16.dp))
-        }
-        Spacer(Modifier.height(32.dp))
+        if (e != null && !m.changing && (sub == null || sub == "websites")) FootLine()
     }
 }
 
