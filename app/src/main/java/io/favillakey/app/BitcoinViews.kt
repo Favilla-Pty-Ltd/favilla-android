@@ -732,11 +732,21 @@ private fun ReceiveTab(w: BitcoinWallet, d: Descriptor?, v: WalletView?) {
         val spentFrom = v?.isSpentFrom(false, index) == true
         val state = if (index == next) "unused" else if (spentFrom) "spent from" else if (index < next) "used before" else "ahead"
         // 11iu: the KEY scans the address for every wallet, so the code stays up while it is checked.
-        if (!checking || d.isMultisig || KeyMenu.IU11) QrImage("bitcoin:" + address.uppercase(), Modifier.padding(horizontal = 30.dp))
+        // While it is checked the code is smaller and the KEY's steps sit right under the address, so the code and
+        // where to go on the KEY are on the screen together.
+        val scanned = d.isMultisig || KeyMenu.IU11
+        val checkOnKey: @Composable () -> Unit = {
+            if ((d.isMultisig && !KeyMenu.IU11) || index <= KeyMenu.lastReceiveOnKey()) {
+                DropHeader("verify", "Check it on your KEY", checking) { checking = !checking }
+                if (checking) OnYourKey(if (d.isMultisig) KeyMenu.Route.ReceiveMultisig else KeyMenu.Route.ReceiveSingle, receive = index)
+            }
+        }
+        if (!checking || scanned) QrImage("bitcoin:" + address.uppercase(), Modifier.padding(horizontal = if (checking) 76.dp else 30.dp))
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Address ${index + 1}, $state", style = Brand.font(15), color = c.grey)
             Text(address, style = Brand.font(14, FontWeight.SemiBold), color = c.ink, maxLines = 2, textAlign = TextAlign.Center)
         }
+        if (checking && scanned) checkOnKey()
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ChipButton("copy", "Copy", Modifier.weight(1f)) { clip.setText(AnnotatedString(address)) }
             ChipButton("right", "Next", Modifier.weight(1f)) { shownIndex = index + 1 }
@@ -749,10 +759,7 @@ private fun ReceiveTab(w: BitcoinWallet, d: Descriptor?, v: WalletView?) {
         // 11iu (firmware issue #168): the KEY scans the address and looks through the first 1000 of each wallet, so
         // the check is offered up to address index 999. Before 11iu a multisig was scanned and a single-sig was
         // found by the KEY's own number and compared, up to Receive #99.
-        if ((d.isMultisig && !KeyMenu.IU11) || index <= KeyMenu.lastReceiveOnKey()) {
-            DropHeader("verify", "Check it on your KEY", checking) { checking = !checking }
-            if (checking) OnYourKey(if (d.isMultisig) KeyMenu.Route.ReceiveMultisig else KeyMenu.Route.ReceiveSingle, receive = index)
-        }
+        if (!(checking && scanned)) checkOnKey()
     }
 }
 
