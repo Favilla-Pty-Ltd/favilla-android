@@ -26,7 +26,7 @@ object KeyMenu {
      * before it. Turn it on only once the owner says 11iu is on his KEY, and never let a build with it on reach
      * anyone whose KEY has the other menus. The same switch as `KeyMenu.connect` in the iPhone app.
      */
-    const val IU11 = false
+    const val IU11 = true   // 29 Dec 2026: the owner has 11iu (c04f51e6) on his KEY
 
     /** Where the KEY pairs a phone, forgets phones, and how far Check an address looks. */
     fun pairAPhone(iu11: Boolean = IU11): String = if (iu11) "Settings > Phones > Pair a phone" else "Settings > Network > Pair a phone"
@@ -143,9 +143,9 @@ object KeyMenu {
     }
 
     /** The whole strip as one sentence, for TalkBack. */
-    fun spoken(r: Route, batch: String = "0 to 99", receive: Long = 0): String {
-        val t = then(r, batch, receive)
-        return "On your KEY: " + steps(r).joinToString(", then ") { it.name } + (if (t != null) ". Then $t" else "") + "."
+    fun spoken(r: Route, batch: String = "0 to 99", receive: Long = 0, iu11: Boolean = IU11): String {
+        val t = then(r, batch, receive, iu11)
+        return "On your KEY: " + steps(r, GUIDED, iu11).joinToString(", then ") { it.name } + (if (t != null) ". Then $t" else "") + "."
     }
 
     fun path(guided: Boolean, row: Row): String = when (row) {

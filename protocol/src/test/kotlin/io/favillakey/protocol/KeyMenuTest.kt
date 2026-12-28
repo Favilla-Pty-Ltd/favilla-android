@@ -24,14 +24,15 @@ class KeyMenuTest {
 
     /** #164 section 4: the app's Address 6 is the KEY's Receive #5. The same checks as the iPhone app's. */
     @Test fun checkingAReceiveAddress() {
-        val single = KeyMenu.receiveCheck(false, 5) ?: ""
+        // The words for a KEY before 11iu (iu11 = false); drop11iu holds the ones in use now.
+        val single = KeyMenu.receiveCheck(false, 5, false) ?: ""
         assertTrue(single.contains("Receive #5") && single.contains("Address 6") && !single.contains("Verify address"))
         assertTrue(single.contains("On the KEY: Bitcoin > Receive (then Single-sig, if it asks)"))
-        assertTrue((KeyMenu.receiveCheck(false, 0) ?: "").contains("Address 1 here is Receive #0 there"))
-        assertNotNull(KeyMenu.receiveCheck(false, 99)); assertNull(KeyMenu.receiveCheck(false, 100))
-        val multi = KeyMenu.receiveCheck(true, 5) ?: ""
+        assertTrue((KeyMenu.receiveCheck(false, 0, false) ?: "").contains("Address 1 here is Receive #0 there"))
+        assertNotNull(KeyMenu.receiveCheck(false, 99, false)); assertNull(KeyMenu.receiveCheck(false, 100, false))
+        val multi = KeyMenu.receiveCheck(true, 5, false) ?: ""
         assertTrue(multi.contains("On the KEY: Bitcoin > Receive > Verify address, then scan this code") && multi.contains("a tick and receive address #5 of this wallet") && !multi.contains("Yours:"))
-        assertNotNull(KeyMenu.receiveCheck(true, 250))
+        assertNotNull(KeyMenu.receiveCheck(true, 250, false))
     }
 
     /** The "On your KEY" strip (#164 section 4): the table in the issue, row for row. The same checks as the iPhone app's. */
@@ -47,8 +48,9 @@ class KeyMenuTest {
     }
 
     @Test fun theStrip() {
-        fun names(r: KeyMenu.Route, g: Boolean = true) = KeyMenu.steps(r, g).joinToString(">") { it.name }
-        fun icons(r: KeyMenu.Route, g: Boolean = true) = KeyMenu.steps(r, g).joinToString(",") { it.icon }
+        // The strips for a KEY before 11iu (iu11 = false); drop11iu holds the ones in use now.
+        fun names(r: KeyMenu.Route, g: Boolean = true) = KeyMenu.steps(r, g, false).joinToString(">") { it.name }
+        fun icons(r: KeyMenu.Route, g: Boolean = true) = KeyMenu.steps(r, g, false).joinToString(",") { it.icon }
         assertEquals("Bitcoin>Wallets>Single-sig>Send addresses", names(KeyMenu.Route.ScanPrivate)); assertEquals("bitcoin,wallets,key,keyshield", icons(KeyMenu.Route.ScanPrivate))
         assertEquals("Bitcoin>Wallets>Single-sig>Watch-only key", names(KeyMenu.Route.ScanXpub)); assertEquals("bitcoin,wallets,key,eye", icons(KeyMenu.Route.ScanXpub))
         assertEquals("Bitcoin>Wallets>Set up multisig>1 Share this KEY", names(KeyMenu.Route.MultiShare)); assertEquals("bitcoin,wallets,setup,qr", icons(KeyMenu.Route.MultiShare))
@@ -58,12 +60,12 @@ class KeyMenuTest {
         assertEquals("Bitcoin>Receive", names(KeyMenu.Route.ReceiveSingle)); assertEquals("bitcoin,receive", icons(KeyMenu.Route.ReceiveSingle))
         assertEquals("Bitcoin>Sign", names(KeyMenu.Route.Sign)); assertEquals("bitcoin,sign", icons(KeyMenu.Route.Sign))
         assertEquals("choose 0 to 99", KeyMenu.then(KeyMenu.Route.ScanPrivate)); assertEquals("choose 100 to 199", KeyMenu.then(KeyMenu.Route.ScanPrivate, "100 to 199"))
-        assertEquals("find Receive #5 and compare", KeyMenu.then(KeyMenu.Route.ReceiveSingle, receive = 5))
+        assertEquals("find Receive #5 and compare", KeyMenu.then(KeyMenu.Route.ReceiveSingle, receive = 5, iu11 = false))
         assertEquals("scan this address", KeyMenu.then(KeyMenu.Route.ReceiveMultisig)); assertEquals("scan this code", KeyMenu.then(KeyMenu.Route.Sign))
         for (r in listOf(KeyMenu.Route.ScanXpub, KeyMenu.Route.MultiShare, KeyMenu.Route.MultiAdd, KeyMenu.Route.MultiCheck)) assertNull(KeyMenu.then(r))
         assertEquals("Bitcoin>Wallets>Join a multisig", names(KeyMenu.Route.MultiShare, false)); assertEquals("Bitcoin>Wallets>Import multisig", names(KeyMenu.Route.MultiAdd, false))
         assertEquals("Bitcoin>Wallets>Single-sig>Export watch-only", names(KeyMenu.Route.ScanXpub, false)); assertEquals("Bitcoin>Receive>Verify address", names(KeyMenu.Route.MultiCheck, false))
-        assertEquals("On your KEY: Bitcoin, then Receive. Then find Receive #5 and compare.", KeyMenu.spoken(KeyMenu.Route.ReceiveSingle, receive = 5))
+        assertEquals("On your KEY: Bitcoin, then Receive. Then find Receive #5 and compare.", KeyMenu.spoken(KeyMenu.Route.ReceiveSingle, receive = 5, iu11 = false))
         assertTrue(KeyMenu.Route.values().all { KeyMenu.steps(it).size >= 2 && KeyMenu.steps(it).first().name == "Bitcoin" })
     }
 
@@ -94,7 +96,7 @@ class KeyMenuTest {
 
     /** KEY drop 11iu (firmware issue #168): the table in the issue, row for row. Off until the owner has flashed it. */
     @Test fun drop11iu() {
-        assertEquals(false, KeyMenu.IU11)
+        assertEquals(true, KeyMenu.IU11)
         fun names(r: KeyMenu.Route, iu: Boolean, guided: Boolean = true) = KeyMenu.steps(r, guided, iu).map { it.name }
         fun icons(r: KeyMenu.Route) = KeyMenu.steps(r, true, true).map { it.icon }
         assertEquals(listOf("Bitcoin", "Wallets", "Connect the app", "Addresses only"), names(KeyMenu.Route.ScanPrivate, true)); assertEquals(listOf("bitcoin", "wallets", "phone", "keyshield"), icons(KeyMenu.Route.ScanPrivate))
@@ -114,5 +116,9 @@ class KeyMenuTest {
         val line = "Before a large payment, check this address on your KEY. On the KEY: Bitcoin > Receive > Check an address, then scan this code. The KEY should show It matches and receive address #5 of this wallet. If it shows Not found, do not send to it."
         assertEquals(line, KeyMenu.receiveCheck(false, 5, true)); assertEquals(line, KeyMenu.receiveCheck(true, 5, true))
         assertEquals(null, KeyMenu.receiveCheck(false, 1000, true)); assertEquals(999L, KeyMenu.lastReceiveOnKey(true)); assertEquals(99L, KeyMenu.lastReceiveOnKey(false))
+        assertEquals("On your KEY: Bitcoin, then Receive, then Check an address. Then scan this address.", KeyMenu.spoken(KeyMenu.Route.ReceiveSingle, receive = 5, iu11 = true))
+        // What this build says, with no word on which KEY: the 11iu names.
+        assertEquals("Bitcoin > Wallets > Connect the app > Watch-only key", KeyMenu.watchOnlyKey); assertEquals("Settings > Phones > Pair a phone", KeyMenu.pairAPhone())
+        assertEquals(listOf("Bitcoin", "Receive", "Check an address"), KeyMenu.steps(KeyMenu.Route.ReceiveSingle).map { it.name })
     }
 }
