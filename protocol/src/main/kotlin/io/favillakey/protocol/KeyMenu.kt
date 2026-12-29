@@ -90,8 +90,10 @@ object KeyMenu {
     fun steps(p: Prompt): List<Step> = when (p) {
         Prompt.ChangeEntry -> listOf(Step("CHANGE ENTRY", "pencil"), Step("Hold ENTER", "enter"))
         Prompt.NewEntry -> listOf(Step("NEW ENTRY", "plus"), Step("Hold ENTER", "enter"))
-        Prompt.Folder -> listOf(Step("SEALED FOLDER", "lock"), Step("Press ENTER", "enter"))      // the KEY's page: SEALED FOLDER, Open it?
-        Prompt.Backup -> listOf(Step("VAULT", "lock"), Step("PIN in", "pin"))
+        Prompt.Folder -> listOf(Step("SEALED FOLDER", "modevault"), Step("Press ENTER", "enter"))      // the KEY's page: SEALED FOLDER, Open it?
+        // VAULT itself is the Favilla vault symbol, never a padlock (firmware issue #173, KEY 11jb): the padlock
+        // is kept for what is locked or sealed. The Sealed folder page comes up in VAULT, so its step too.
+        Prompt.Backup -> listOf(Step("VAULT", "modevault"), Step("PIN in", "pin"))
         Prompt.Computer -> listOf(Step("Favilla button", "browser"), Step("Its code", "qr"))
     }
     /** What follows "Then", or null. [site] is the site the KEY's page should name. */

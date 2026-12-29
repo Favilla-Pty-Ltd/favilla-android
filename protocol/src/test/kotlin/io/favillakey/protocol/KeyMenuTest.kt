@@ -43,6 +43,9 @@ class KeyMenuTest {
         assertEquals(listOf("SEALED FOLDER", "Press ENTER"), names(KeyMenu.Prompt.Folder)); assertEquals(null, KeyMenu.then(KeyMenu.Prompt.Folder))
         assertEquals(listOf("VAULT", "PIN in"), names(KeyMenu.Prompt.Backup)); assertEquals("YOUR KEY NEEDS", KeyMenu.label(KeyMenu.Prompt.Backup)); assertEquals(null, KeyMenu.then(KeyMenu.Prompt.Backup))
         assertEquals(listOf("Favilla button", "Its code"), names(KeyMenu.Prompt.Computer)); assertEquals("ON THE COMPUTER", KeyMenu.label(KeyMenu.Prompt.Computer))
+        // VAULT is the Favilla vault symbol, never a padlock (firmware issue #173).
+        assertEquals(listOf("modevault", "enter"), KeyMenu.steps(KeyMenu.Prompt.Folder).map { it.icon }); assertEquals(listOf("modevault", "pin"), KeyMenu.steps(KeyMenu.Prompt.Backup).map { it.icon })
+        for (p in KeyMenu.Prompt.values()) assertEquals(false, KeyMenu.steps(p).any { it.icon == "lock" })
         assertEquals("check it shows example-bank.com", KeyMenu.then(KeyMenu.Prompt.ChangeEntry, "example-bank.com")); assertEquals("check the site it shows", KeyMenu.then(KeyMenu.Prompt.NewEntry))
         assertEquals("On your KEY: CHANGE ENTRY, then Hold ENTER. Then check it shows a.com.", KeyMenu.spoken(KeyMenu.Prompt.ChangeEntry, "a.com"))
     }
