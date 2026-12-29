@@ -1,27 +1,41 @@
-# sign-release.ps1 - sign the Favilla Android release build on the owner's own computer.
+# sign-release.ps1 - sign the Favilla Android release build on the Forge, the owner's air-gapped
+# Windows station. It needs no internet and downloads nothing.
 #
-# The build leaves GitHub unsigned (artifact favilla-android-release-unsigned): the app signing key is
-# the owner's, made and kept on their computer, and never goes to GitHub, a secret included.
-# This script signs that APK with the owner's keystore, checks the result, and prints the file's
-# SHA-256 and the signing certificate's SHA-256 (the one the website's assetlinks.json needs).
+# The build leaves GitHub unsigned (artifact favilla-android-release-unsigned). The app signing key
+# is made, kept and used on the Forge. It never goes to GitHub, a secret included, and never touches
+# a computer that is online.
 #
-# Needs only Java (17 or newer). apksigner.jar comes in the same folder as this script.
+# The artifact is one folder, copied to a USB stick as it is:
+#   favilla-android-<build>-release-unsigned.apk   the build, already aligned
+#   sign-release.ps1                               this script
+#   apksigner.jar, apksigner-LICENSE.txt           Android's signer (Apache 2.0)
+#   SHA256SUMS                                     the checksums of the APK and of apksigner.jar
 #
-# The password: apksigner asks for it at the prompt and does not show it. This script never sees it,
-# and it is never written to a file, a log or the command line.
+# What the script does, in order:
+#   1. checks the unsigned APK and apksigner.jar against SHA256SUMS, and stops if either differs
+#   2. checks the APK's alignment itself (it does not run zipalign: no other tool is needed)
+#   3. signs with the key at C:\FavillaKeys\favilla-release.jks, alias favilla, v2 and v3
+#   4. verifies the signed file
+#   5. prints the file's SHA-256 and the signing certificate's SHA-256
 #
-# Run it from the folder the artifact was unzipped into:
+# What it writes: the signed APK and its checksum (<signed>.apk.sha256), beside the unsigned APK.
+# Nothing else. It never copies the key and never writes a log.
+#
+# The password: apksigner asks for it at its own prompt and does not show it. This script never
+# sees it, and it is never written to a file, a log or the command line.
+#
+# Needs Java (17 or newer; 21 is on the Forge). Run it from the folder on the stick:
 #   powershell -ExecutionPolicy Bypass -File .\sign-release.ps1
-#
-# It does not run zipalign (that is not a Java tool). The build is aligned when it is made, and CI
-# refuses a build that is not; this script checks the alignment again itself and stops if it is off.
 param(
-    [string]$Apk = "",                                         # default: the newest *-release-unsigned.apk beside this script
-    [string]$Keystore = "C:\FavillaKeys\favilla-release.jks",
+    [string]$Apk = "",              # default: the newest *-release-unsigned.apk beside this script
     [string]$Alias = "favilla",
-    [string]$Out = "",                                         # default: the same name without "-unsigned"
-    [string]$Apksigner = ""                                    # default: apksigner.jar beside this script
+    [string]$Out = "",              # default: the same name without "-unsigned", beside the unsigned APK
+    [string]$TestKeystore = ""      # CI only: a throwaway key. The owner's key is read from one place only.
 )
+# The one place the app signing key is read from.
+$Keystore = "C:\FavillaKeys\favilla-release.jks"
+if ($TestKeystore) { $Keystore = $TestKeystore }
+$Apksigner = ""
 $ErrorActionPreference = "Stop"
 
 function Stop-With([string]$why) {
@@ -56,7 +70,7 @@ function Test-Aligned([string]$path) {
 }
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-if (-not $Apksigner) { $Apksigner = Join-Path $here "apksigner.jar" }
+$Apksigner = Join-Path $here "apksigner.jar"
 if (-not $Apk) {
     $found = Get-ChildItem -Path $here -Filter "*-release-unsigned.apk" | Sort-Object LastWriteTime | Select-Object -Last 1
     if (-not $found) { Stop-With "No *-release-unsigned.apk beside this script. Unzip the whole artifact into one folder, or give -Apk." }
@@ -64,11 +78,28 @@ if (-not $Apk) {
 }
 if (-not (Test-Path -LiteralPath $Apk)) { Stop-With "No such APK: $Apk" }
 if (-not (Test-Path -LiteralPath $Apksigner)) { Stop-With "apksigner.jar is not beside this script. Unzip the whole artifact into one folder." }
-if (-not (Test-Path -LiteralPath $Keystore)) { Stop-With "No keystore at $Keystore. Give its place with -Keystore." }
+if (-not (Test-Path -LiteralPath $Keystore)) { Stop-With "No keystore at $Keystore. The app signing key is read from there and nowhere else." }
 if (-not (Get-Command java -ErrorAction SilentlyContinue)) { Stop-With "Java is not installed (or not on the PATH). Install Java 17 or newer, open a new window, and run this again." }
 $Apk = (Resolve-Path -LiteralPath $Apk).Path
 if (-not $Out) { $Out = $Apk -replace "-unsigned\.apk$", ".apk" }
 if ($Out -eq $Apk) { $Out = $Apk -replace "\.apk$", "-signed.apk" }
+
+if ($TestKeystore) { Write-Host "TEST: signing with a throwaway key, not the app signing key." -ForegroundColor Yellow }
+
+# 1. The files on the stick are the ones CI made: check them against SHA256SUMS before anything else.
+$sums = Join-Path (Split-Path -Parent $Apk) "SHA256SUMS"
+if (-not (Test-Path -LiteralPath $sums)) { Stop-With "No SHA256SUMS beside the APK. Copy the whole folder to the stick as it is." }
+$want = @{}
+foreach ($line in Get-Content -LiteralPath $sums) {
+    if ($line -match "^([0-9a-fA-F]{64})\s+\*?(.+)$") { $want[$Matches[2].Trim()] = $Matches[1].ToLower() }
+}
+foreach ($f in @($Apk, $Apksigner)) {
+    $name = Split-Path -Leaf $f
+    if (-not $want.ContainsKey($name)) { Stop-With "SHA256SUMS does not list $name. Do not sign: copy the whole folder again." }
+    $got = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower()
+    if ($got -ne $want[$name]) { Stop-With "$name does not match SHA256SUMS (it has $got). Do not sign: the file changed on the way. Copy the whole folder again." }
+    Write-Host "Checksum ok    : $name"
+}
 
 Write-Host "Unsigned build : $Apk"
 Write-Host "Keystore       : $Keystore (alias $Alias)"
@@ -109,7 +140,11 @@ $file = (Get-FileHash -LiteralPath $Out -Algorithm SHA256).Hash.ToLower()
 Write-Host ""
 Write-Host "Signed and verified (v2 and v3)." -ForegroundColor Green
 Write-Host "Signed by            : $who"
+# The signed file's checksum goes back on the stick beside it. Nothing else is written.
+$sumFile = "$Out.sha256"
+[System.IO.File]::WriteAllText($sumFile, "$file  $(Split-Path -Leaf $Out)`n")
 Write-Host "File                 : $Out"
+Write-Host "Checksum file        : $sumFile"
 Write-Host "File SHA-256         : $file"
 Write-Host "Certificate SHA-256  : $cert"
 Write-Host "  for assetlinks.json: $certColons"

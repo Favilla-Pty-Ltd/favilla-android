@@ -110,7 +110,12 @@ jobs:
           cp "$apk" "release/favilla-android-${GITHUB_RUN_NUMBER}-release-unsigned.apk"
           cp "$BT/lib/apksigner.jar" release/
           cp scripts/sign-release.ps1 release/
-          (cd release && sha256sum *.apk apksigner.jar sign-release.ps1 > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # apksigner is Apache 2.0: its licence goes with it.
+          { echo "apksigner.jar is part of the Android SDK Build Tools, (c) The Android Open Source Project, under the Apache License 2.0:"; echo; cat /usr/share/common-licenses/Apache-2.0; } > release/apksigner-LICENSE.txt
+          test -s /usr/share/common-licenses/Apache-2.0
+          # The owner signs on an air-gapped computer: the script checks the APK and the signer against this list first.
+          (cd release && sha256sum *.apk apksigner.jar > SHA256SUMS && cat SHA256SUMS)
+          ls -l release
 
       # The owner's own script, run here on a throwaway key made in this job (and deleted in it), so the
       # script itself is tested and the emulator has a signed release build to run. Nothing of the owner's is here.
@@ -121,15 +126,23 @@ jobs:
           keytool -genkeypair -storetype PKCS12 -keystore throwaway/throwaway.jks -storepass "$PASS" -alias favilla \
             -keyalg RSA -keysize 2048 -validity 2 -dname "CN=Favilla throwaway (CI only), O=Not the app signing key"
           echo "$PASS" | pwsh -NoProfile -File release/sign-release.ps1 \
-            -Apk "release/favilla-android-${GITHUB_RUN_NUMBER}-release-unsigned.apk" -Keystore throwaway/throwaway.jks -Alias favilla -Out throwaway/release-throwaway.apk
+            -Apk "release/favilla-android-${GITHUB_RUN_NUMBER}-release-unsigned.apk" -TestKeystore throwaway/throwaway.jks -Alias favilla -Out throwaway/release-throwaway.apk
           rm -f throwaway/throwaway.jks
           BT=$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)
           $BT/apksigner verify --min-sdk-version 34 throwaway/release-throwaway.apk
           # A wrong password must stop the script and leave no signed file.
           keytool -genkeypair -storetype PKCS12 -keystore throwaway/t2.jks -storepass "$PASS" -alias favilla -keyalg RSA -keysize 2048 -validity 2 -dname "CN=Favilla throwaway (CI only)"
-          if echo "not-the-password" | pwsh -NoProfile -File release/sign-release.ps1 -Apk "release/favilla-android-${GITHUB_RUN_NUMBER}-release-unsigned.apk" -Keystore throwaway/t2.jks -Alias favilla -Out throwaway/wrong.apk; then echo "::error::the script signed with a wrong password"; exit 1; fi
+          if echo "not-the-password" | pwsh -NoProfile -File release/sign-release.ps1 -Apk "release/favilla-android-${GITHUB_RUN_NUMBER}-release-unsigned.apk" -TestKeystore throwaway/t2.jks -Alias favilla -Out throwaway/wrong.apk; then echo "::error::the script signed with a wrong password"; exit 1; fi
           test ! -f throwaway/wrong.apk
+          # The checksum it wrote is the signed file's.
+          (cd throwaway && sha256sum -c release-throwaway.apk.sha256)
+          # A file that changed on the way must stop the script before the key is touched.
+          mkdir -p tampered && cp release/* tampered/ && printf 'x' >> tampered/favilla-android-${GITHUB_RUN_NUMBER}-release-unsigned.apk
+          if echo "$PASS" | pwsh -NoProfile -File tampered/sign-release.ps1 -TestKeystore throwaway/t2.jks -Alias favilla -Out throwaway/tampered.apk; then echo "::error::the script signed a file that does not match SHA256SUMS"; exit 1; fi
+          test ! -f throwaway/tampered.apk
           rm -f throwaway/t2.jks
+          # What the owner's folder holds, and nothing the test made.
+          ls release; test "$(ls release | wc -l)" = 5
 
       - uses: actions/upload-artifact@v4
         with:
