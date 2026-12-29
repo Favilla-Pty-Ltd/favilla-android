@@ -164,7 +164,7 @@ object KeyMenu {
         const val NOT_NOW = "Not now"
         const val FROM_APP = "From another app"
         const val FROM_FILE = "From a file"
-        const val FILE_LINE = "A CSV export, if the other app has no direct way"
+        const val FILE_LINE = "A CSV export from the other app"
         /** Said first, before the owner exports anything. */
         const val NEED_VAULT = "First put your KEY in VAULT, with its PIN in."
         const val PASSKEYS = "Passkeys do not come across. Your KEY makes its own: sign in with the password, then add a new passkey on the site."

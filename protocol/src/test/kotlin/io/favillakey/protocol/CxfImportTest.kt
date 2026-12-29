@@ -80,7 +80,7 @@ class CxfImportTest {
         val I = KeyMenu.Import
         assertEquals("Bring your passwords", I.TITLE); assertEquals("Straight from the password app you use now. No files.", I.LINE)
         assertEquals("Not now", I.NOT_NOW); assertEquals("From another app", I.FROM_APP); assertEquals("From a file", I.FROM_FILE)
-        assertEquals("A CSV export, if the other app has no direct way", I.FILE_LINE)
+        assertEquals("A CSV export from the other app", I.FILE_LINE)
         assertEquals("First put your KEY in VAULT, with its PIN in.", I.NEED_VAULT)
         assertEquals("Passkeys do not come across. Your KEY makes its own: sign in with the password, then add a new passkey on the site.", I.PASSKEYS)
         assertEquals("Your passwords are still in the old app. Check a few on your KEY and make a vault backup before you delete them there.", I.STILL_THERE)
