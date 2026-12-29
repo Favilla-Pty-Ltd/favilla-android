@@ -103,6 +103,8 @@ jobs:
           if $BT/apksigner verify "$apk" >/dev/null 2>&1; then echo "::error::the release APK verifies as signed; it should leave here unsigned"; exit 1; fi
           $BT/aapt2 dump badging "$apk" > badging.txt
           head -2 badging.txt
+          # Every permission the release APK asks for, the libraries' included, so a new one is seen (firmware issue #177).
+          echo "PERMISSIONS-BEGIN"; grep -o "uses-permission[^:]*: name='[^']*'" badging.txt | sed "s/.*name='//; s/'//" | sort; echo "PERMISSIONS-END"
           if grep -q "application-debuggable" badging.txt; then echo "::error::the release APK is debuggable"; exit 1; fi
           grep -q "versionName='[^']*beta" badging.txt || { echo "::error::the release APK's version name does not say beta"; exit 1; }
           $BT/zipalign -c 4 "$apk" || { echo "::error::the release APK is not aligned"; exit 1; }
