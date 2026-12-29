@@ -79,12 +79,15 @@ if ($off) { Stop-With "This APK is not aligned ($off). Do not sign it: download 
 
 Write-Host ""
 Write-Host "apksigner now asks for the keystore's password. It is not shown as you type."
-& java -jar $Apksigner sign --ks $Keystore --ks-key-alias $Alias `
+# The app needs Android 14, where v3 alone would do, and apksigner then leaves v2 out. Naming an older
+# Android here makes it write both v2 and v3, as asked for (firmware issue #174). It does not change
+# which phones can install the app.
+& java -jar $Apksigner sign --ks $Keystore --ks-key-alias $Alias --min-sdk-version 24 `
     --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false `
     --out $Out $Apk
 if ($LASTEXITCODE -ne 0) { Stop-With "apksigner did not sign it (a wrong password, or a wrong alias). Nothing was changed." }
 
-$report = & java -jar $Apksigner verify --verbose --print-certs $Out 2>&1 | ForEach-Object { "$_" }
+$report = & java -jar $Apksigner verify --min-sdk-version 24 --verbose --print-certs $Out 2>&1 | ForEach-Object { "$_" }
 if ($LASTEXITCODE -ne 0) {
     $report | ForEach-Object { Write-Host $_ }
     Remove-Item -LiteralPath $Out -ErrorAction SilentlyContinue
