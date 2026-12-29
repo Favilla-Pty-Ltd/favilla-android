@@ -85,6 +85,57 @@ jobs:
           name: favilla-store-bundle-unsigned
           path: out/*.aab
 
+      # The build anyone can download before Google Play (firmware issue #174). It leaves here unsigned too:
+      # the app signing key is the owner's, on their own computer, and never comes to GitHub, a secret included.
+      # The owner signs it with scripts/sign-release.ps1, which is in the artifact with apksigner.jar.
+      - name: Build the release APK (unsigned)
+        run: ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Check the release APK and pack it with the signer
+        run: |
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          BT=$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)
+          unzip -l "$apk" > apk.txt
+          grep -q "assets/nostr/pwa.html" apk.txt
+          grep -q "assets/nostr/bridge.js" apk.txt
+          grep -q "assets/privileged-apps.json" apk.txt || { echo "::error::no trusted-browser list in the release APK: do not sign it, run the build again"; exit 1; }
+          if grep -qE "META-INF/[^/]*\.(RSA|DSA|EC)$" apk.txt; then echo "::error::the release APK is signed; it should leave here unsigned"; exit 1; fi
+          if $BT/apksigner verify "$apk" >/dev/null 2>&1; then echo "::error::the release APK verifies as signed; it should leave here unsigned"; exit 1; fi
+          $BT/aapt2 dump badging "$apk" > badging.txt
+          head -2 badging.txt
+          if grep -q "application-debuggable" badging.txt; then echo "::error::the release APK is debuggable"; exit 1; fi
+          grep -q "versionName='[^']*beta" badging.txt || { echo "::error::the release APK's version name does not say beta"; exit 1; }
+          $BT/zipalign -c 4 "$apk" || { echo "::error::the release APK is not aligned"; exit 1; }
+          mkdir -p release
+          cp "$apk" "release/favilla-android-${GITHUB_RUN_NUMBER}-release-unsigned.apk"
+          cp "$BT/lib/apksigner.jar" release/
+          cp scripts/sign-release.ps1 release/
+          (cd release && sha256sum *.apk apksigner.jar sign-release.ps1 > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      # The owner's own script, run here on a throwaway key made in this job (and deleted in it), so the
+      # script itself is tested and the emulator has a signed release build to run. Nothing of the owner's is here.
+      - name: Sign a copy with a throwaway key, using the owner's script
+        run: |
+          mkdir -p throwaway
+          PASS=$(openssl rand -hex 12)
+          keytool -genkeypair -storetype PKCS12 -keystore throwaway/throwaway.jks -storepass "$PASS" -alias favilla \
+            -keyalg RSA -keysize 2048 -validity 2 -dname "CN=Favilla throwaway (CI only), O=Not the app signing key"
+          echo "$PASS" | pwsh -NoProfile -File release/sign-release.ps1 \
+            -Apk "release/favilla-android-${GITHUB_RUN_NUMBER}-release-unsigned.apk" -Keystore throwaway/throwaway.jks -Alias favilla -Out throwaway/release-throwaway.apk
+          rm -f throwaway/throwaway.jks
+          BT=$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)
+          $BT/apksigner verify --min-sdk-version 34 throwaway/release-throwaway.apk
+          # A wrong password must stop the script and leave no signed file.
+          keytool -genkeypair -storetype PKCS12 -keystore throwaway/t2.jks -storepass "$PASS" -alias favilla -keyalg RSA -keysize 2048 -validity 2 -dname "CN=Favilla throwaway (CI only)"
+          if echo "not-the-password" | pwsh -NoProfile -File release/sign-release.ps1 -Apk "release/favilla-android-${GITHUB_RUN_NUMBER}-release-unsigned.apk" -Keystore throwaway/t2.jks -Alias favilla -Out throwaway/wrong.apk; then echo "::error::the script signed with a wrong password"; exit 1; fi
+          test ! -f throwaway/wrong.apk
+          rm -f throwaway/t2.jks
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: favilla-android-release-unsigned
+          path: release/*
+
       - name: Let the emulator use hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -101,7 +152,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash scripts/shots.sh
+          script: bash scripts/shots.sh; A=$?; bash scripts/release_run.sh; B=$?; exit $((A+B))
 
       - uses: actions/upload-artifact@v4
         if: always()

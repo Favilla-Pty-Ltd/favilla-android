@@ -16,7 +16,8 @@ android {
         minSdk = 34            // Android 14: Credential Manager providers
         targetSdk = 36
         versionCode = buildNumber
-        versionName = "0.1"
+        // Shown in Settings and by Android. "beta" until the first store release (firmware issue #174).
+        versionName = "0.1 beta"
     }
 
     // CI keeps one debug key (see the workflow) so a new build installs over the last.
