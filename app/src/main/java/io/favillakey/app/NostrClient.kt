@@ -156,6 +156,10 @@ class NostrClient(private val activity: Activity) {
             }
         }
         wv.webChromeClient = object : WebChromeClient() {
+            // A web view writes the page's console to the phone's system log. In a release build it is kept
+            // out (firmware issue #174: nothing of the owner's notes, keys or contacts in the log); a debug
+            // build keeps it, for the bench and for CI.
+            override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean = !BuildConfig.DEBUG
             // window.open and target=_blank: outside the app.
             override fun onCreateWindow(v: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
                 val tmp = WebView(activity)
