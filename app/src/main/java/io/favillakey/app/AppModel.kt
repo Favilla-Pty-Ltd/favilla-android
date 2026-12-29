@@ -78,6 +78,11 @@ class AppModel(private val ctx: Context) {
     var pairCode by mutableStateOf<String?>(null)
     var pairError by mutableStateOf<String?>(null)
     var pairDone by mutableStateOf(false)
+    /** The page that asks to turn AutoFill on is up (firmware issue #176): after pairing, or from the VAULT row. */
+    var autofillAsk by mutableStateOf(false)
+    /** The owner put the VAULT row away for good. */
+    var autofillPutAway by mutableStateOf(false)
+    fun putAutofillAway() { autofillPutAway = true; Store.autofillPutAway = true }
     private var scan: ScanCallback? = null
 
     /** Set by the activity: asks for the Bluetooth permission, then runs the block if it was given. */
@@ -170,6 +175,7 @@ class AppModel(private val ctx: Context) {
 
     init {
         Store.init(ctx)
+        autofillPutAway = Store.autofillPutAway
         // A build that does not offer Sign for other apps never leaves its service on from an earlier build.
         if (!Parked.SIGN_FOR_OTHER_APPS && Store.bunkerOn) try { BunkerService.stop(ctx) } catch (e: Exception) { Store.bunkerOn = false }
         BrowserStore.load(ctx)
@@ -734,6 +740,9 @@ class AppModel(private val ctx: Context) {
             try {
                 KeyClient.pair(ctx, device, onStep = { pairStep = it }, onCode = { pairCode = it })
                 paired = true; life = Store.lastLife; pairDone = true; pairStep = null; pairCode = null
+                // The last page of pairing: ask to turn AutoFill on, if any of it is off (firmware issue #176).
+                AutoFillState.refresh(ctx)
+                if (AutoFillState.toAsk) autofillAsk = true
             } catch (e: KeyFailure) {
                 pairError = e.text; pairStep = null; pairCode = null
             } catch (e: Exception) {

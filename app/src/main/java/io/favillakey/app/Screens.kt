@@ -152,6 +152,8 @@ fun VaultScreen(m: AppModel) {
         )
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Vault", style = Simple.title, color = c.ink)
+            // AutoFill is off: one quiet row, with a way to put it away (firmware issue #176).
+            AutoFillRow(m)
             // Search, always there, with the mic for "say a login" in it.
             val box = RoundedCornerShape(14.dp)
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(box).background(c.card).border(1.dp, c.line, box).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

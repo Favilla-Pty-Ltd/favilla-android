@@ -156,6 +156,8 @@ class MainActivity : ComponentActivity() {
                         Screen.Settings -> SettingsScreen(model, providerOn = providerOn(), openProviderSettings = ::openProviderSettings)
                     }
                 }
+                // Asking to turn AutoFill on: the last page of pairing, and from the VAULT row (firmware issue #176).
+                if (model.autofillAsk) AutoFillAsk(onClose = { model.autofillAsk = false; if (model.screen == Screen.Pair) model.go(Screen.Vault) })
                 val inBitcoin = model.screen == Screen.Bitcoin && (BitcoinStore.open != null || BitcoinStore.adding || BitcoinStore.infoFor != null)
                 BackHandler(enabled = model.screen != Screen.Home || model.switchTo != 0 || model.open != null || model.adding || model.folderShown || model.backupShown || model.linkShown || model.browsersShown || inBitcoin) {
                     when {
@@ -216,6 +218,9 @@ class MainActivity : ComponentActivity() {
 
     private var inFront = false
     override fun onStart() { super.onStart(); inFront = true }
+
+    /** Whether AutoFill is on is read from the phone each time the app comes to the front, never remembered. */
+    override fun onResume() { super.onResume(); AutoFillState.refresh(this) }
 
     override fun onStop() {
         super.onStop()

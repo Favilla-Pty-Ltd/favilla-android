@@ -40,7 +40,8 @@ object Demo {
             name.startsWith("home") || name.startsWith("unpaired") -> m.screen = Screen.Home
             name.startsWith("pair") -> {
                 m.screen = Screen.Pair
-                if (name == "pair-code") { m.pairStep = "Asking the KEY to pair with this app"; m.pairCode = "465 988" }
+                if (name == "pair-autofill") { m.paired = true; m.pairDone = true; m.autofillAsk = true }
+                else if (name == "pair-code") { m.pairStep = "Asking the KEY to pair with this app"; m.pairCode = "465 988" }
                 else { m.found.add(FoundKey(null, "Favilla KEY 9EF1", -52)); m.found.add(FoundKey(null, "Favilla KEY 27C0", -84)) }
             }
             name.startsWith("vault") -> {

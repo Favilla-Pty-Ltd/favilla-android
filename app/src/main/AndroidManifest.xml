@@ -22,6 +22,9 @@
     <!-- Browsers, so the Autofill service can check one's signing certificate against the published list before
          it takes a page's address from it. Nothing else about other apps is read. -->
     <queries>
+        <!-- To offer Chrome's own "Autofill using another service" page when Chrome is on the phone
+             (firmware issue #176). This is not a permission. -->
+        <package android:name="com.android.chrome" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />

@@ -141,6 +141,11 @@ object Store : CounterStore {
         get() = prefs.getString("wifiHost", null) ?: ""
         set(v) { prefs.edit().putString("wifiHost", v.trim()).apply() }
 
+    /** The owner put the "AutoFill is off" row in VAULT away for good (firmware issue #176). */
+    var autofillPutAway: Boolean
+        get() = prefs.getBoolean("autofillPutAway", false)
+        set(v) { prefs.edit().putBoolean("autofillPutAway", v).apply() }
+
     /** Bunker (sign for other apps) on. Off by default. */
     var bunkerOn: Boolean
         get() = prefs.getBoolean("bunkerOn", false)

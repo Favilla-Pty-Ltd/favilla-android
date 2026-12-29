@@ -124,4 +124,16 @@ class KeyMenuTest {
         assertEquals("Bitcoin > Wallets > Connect the app > Watch-only key", KeyMenu.watchOnlyKey); assertEquals("Settings > Phones > Pair a phone", KeyMenu.pairAPhone())
         assertEquals(listOf("Bitcoin", "Receive", "Check an address"), KeyMenu.steps(KeyMenu.Route.ReceiveSingle).map { it.name })
     }
+
+    /** Asking to turn AutoFill on (firmware issue #176): the same words as the iPhone app's. */
+    @Test fun askingForAutoFill() {
+        val A = KeyMenu.AutoFill
+        assertEquals("Let Favilla fill passwords", A.TITLE); assertEquals("A sign-in box then offers Favilla, and a press on your KEY fills it.", A.LINE)
+        assertEquals("TURN ON", A.TURN_ON); assertEquals("Not now", A.NOT_NOW)
+        assertEquals("AutoFill is off", A.ROW_TITLE); assertEquals("Don't show this again", A.ROW_HIDE)
+        assertEquals("Favilla fills passwords on this iPhone.", A.done(false)); assertEquals("Favilla fills passwords on this phone.", A.done(true))
+        assertEquals(listOf("Password boxes", "Passkeys", "Chrome"), A.items(true).map { it.first })
+        assertEquals(listOf("In apps and browsers", "Sign in without a password", "Autofill using another service"), A.items(true).map { it.second })
+        assertEquals(listOf("Passwords and passkeys"), A.items(false).map { it.first })
+    }
 }

@@ -156,6 +156,23 @@ object KeyMenu {
         Row.Watch -> if (guided) "Bitcoin > Wallets > Single-sig > Watch-only key" else "Bitcoin > Wallets > Single-sig > Export watch-only"
     }
 
+    // ---- asking to turn AutoFill on (firmware issue #176). = KeyMenu.AutoFill in the iPhone app.
+
+    object AutoFill {
+        const val TITLE = "Let Favilla fill passwords"
+        const val LINE = "A sign-in box then offers Favilla, and a press on your KEY fills it."
+        const val TURN_ON = "TURN ON"
+        const val NOT_NOW = "Not now"
+        fun done(android: Boolean): String = "Favilla fills passwords on this " + (if (android) "phone." else "iPhone.")
+        /** The row at the top of VAULT while it is off. */
+        const val ROW_TITLE = "AutoFill is off"
+        const val ROW_HIDE = "Don't show this again"
+        /** What there is to turn on, in order. The iPhone has one thing; Android has up to three. */
+        fun items(android: Boolean): List<Pair<String, String>> =
+            if (android) listOf("Password boxes" to "In apps and browsers", "Passkeys" to "Sign in without a password", "Chrome" to "Autofill using another service")
+            else listOf("Passwords and passkeys" to "In apps and in Safari")
+    }
+
     // ---- a login's page (firmware issue #167). = KeyMenu.Login and KeyMenu.ChangeLink in the iPhone app.
 
     object Login {
