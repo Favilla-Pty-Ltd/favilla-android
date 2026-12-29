@@ -116,6 +116,7 @@ fun VaultScreen(m: AppModel) {
     val open = m.open
     if (open != null) { AccountPage(m, open); return }
     if (m.importPlan != null) { ImportScreen(m); return }
+    if (m.importStart) { ImportStartScreen(m); return }
     if (m.folderShown) { FolderScreen(m); return }
     if (m.backupShown) { BackupScreen(m); return }
     if (m.browsersShown) { BrowsersScreen(m); return }
@@ -138,7 +139,7 @@ fun VaultScreen(m: AppModel) {
     if (plus) FootSheet("Add or sign in", { plus = false }) {
         SimpleRow("plus", "New account", "Save a login on your KEY", big = false) { plus = false; m.error = null; m.notice = null; m.made = ""; m.adding = true }
         SimpleRow("monitor", "Sign in on a computer", "Scan the browser's code", big = false) { plus = false; m.openLink() }
-        SimpleRow("download", "Import", "From another password manager", big = false) { plus = false; m.onPickImport() }
+        SimpleRow("download", KeyMenu.Import.TITLE, "From another password app", big = false) { plus = false; m.openImport() }
         DropHeader("more", "More", more) { more = !more }
         if (more) {
             SimpleRow("refresh", "Read the list again", big = false) { plus = false; m.refresh() }
@@ -214,6 +215,16 @@ fun VaultScreen(m: AppModel) {
                 for ((i, r) in listed.withIndex()) {
                     if (i > 0) Hairline()
                     AccountRow(r) { m.error = null; m.notice = null; m.changing = false; m.loginSub = null; m.open = r }
+                }
+            } else if (m.loaded && m.filter == 0 && q.isEmpty() && logins.isEmpty() && !m.importOfferPutAway) {
+                // A new owner's first job (firmware issue #177): offered where the vault is empty, with "Not now".
+                Card {
+                    Text(KeyMenu.Import.TITLE, style = Brand.font(20, FontWeight.SemiBold), color = c.ink)
+                    Text(KeyMenu.Import.LINE, style = Brand.font(15), color = c.grey, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
+                    BrandButton(KeyMenu.Import.TITLE.uppercase(), enabled = !m.busy) { m.openImport() }
+                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { m.putImportOfferAway() }, contentAlignment = Alignment.Center) {
+                        Text(KeyMenu.Import.NOT_NOW, style = Brand.font(15, FontWeight.SemiBold), color = c.grey)
+                    }
                 }
             } else if (m.loaded) Text(if (m.filter == 0 && q.isEmpty()) "No logins on your KEY yet. Add one with the plus." else "None.", style = Brand.body, color = c.grey)
 
@@ -738,17 +749,22 @@ fun ImportScreen(m: AppModel) {
             Text("Close", style = Brand.font(15, FontWeight.SemiBold), color = c.brass,
                 modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50)).clickable(enabled = !m.busy) { m.cancelImport() }.padding(horizontal = 18.dp, vertical = 12.dp))
         }
-        Text("Import from ${plan.source}", style = Brand.headline, color = c.ink)
+        Text(KeyMenu.Import.TITLE, style = Brand.headline, color = c.ink)
+        Text("From ${plan.source}", style = Brand.font(15), color = c.grey, modifier = Modifier.padding(top = 2.dp))
         val phase = m.importPhase
         when (phase) {
             null -> {
-                Text("${plan.passwords} password${if (plan.passwords == 1) "" else "s"}" +
-                    (if (plan.codes > 0) " and ${plan.codes} one-time code${if (plan.codes == 1) "" else "s"}" else "") +
-                    " ready to send to the KEY.", style = Brand.body, color = c.ink, modifier = Modifier.padding(top = 10.dp))
+                // Before anything is sent: how many go, how many are there already, how many do not fit.
+                val k = plan.counts
+                Text(KeyMenu.Import.summary(k.passwords, k.codes, k.already, k.noFit, k.noRoom), style = Brand.body, color = c.ink, modifier = Modifier.padding(top = 12.dp))
                 if (plan.cutNotes > 0) Text("${plan.cutNotes} note${if (plan.cutNotes == 1) " was" else "s were"} shortened to fit.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp))
+                if (m.importOther > 0) Text("${m.importOther} other item${if (m.importOther == 1) "" else "s"} (no password, cards, notes) left out.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 4.dp))
+                Text(KeyMenu.Import.PASSKEYS, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp))
                 if (plan.skipped.isNotEmpty()) {
-                    SectionLabel("Skipped (${plan.skipped.size})", color = c.grey, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
-                    Card {
+                    var showSkipped by remember { mutableStateOf(false) }
+                    Spacer(Modifier.height(14.dp))
+                    DropHeader("download", "Not coming (${plan.skipped.size})", showSkipped) { showSkipped = !showSkipped }
+                    if (showSkipped) Card {
                         for (s in plan.skipped.take(40)) Text("${s.label}: ${s.why}", style = Brand.small, color = c.grey, modifier = Modifier.padding(vertical = 3.dp))
                         if (plan.skipped.size > 40) Text("and ${plan.skipped.size - 40} more", style = Brand.small, color = c.faint, modifier = Modifier.padding(top = 4.dp))
                     }
@@ -771,6 +787,16 @@ fun ImportScreen(m: AppModel) {
                     SectionLabel("Not saved (${phase.failed.size})", color = c.grey, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
                     Card { for (s in phase.failed.take(40)) Text("${s.label}: ${s.why}", style = Brand.small, color = c.grey, modifier = Modifier.padding(vertical = 3.dp)) }
                 }
+                // The old copies are still out there: said plainly, with what to do first.
+                Spacer(Modifier.height(14.dp))
+                if (m.importFile != null || m.importFileGone != null) {
+                    WarnCard(if (m.importFileGone == true) "The file is deleted" else KeyMenu.Import.FILE_STILL,
+                        when (m.importFileGone) { true -> null; false -> "Android would not let Favilla delete it. Delete it in the Files app."; else -> "It holds them in plain text." })
+                    if (m.importFile != null && m.importFileGone == null) { Spacer(Modifier.height(8.dp)); BrandButton("DELETE THE FILE", filled = false) { m.deleteImportFile() } }
+                    Spacer(Modifier.height(10.dp))
+                }
+                Text(KeyMenu.Import.STILL_THERE, style = Brand.body, color = c.ink)
+                Text(KeyMenu.Import.PASSKEYS, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 8.dp))
                 Spacer(Modifier.height(18.dp))
                 BrandButton("DONE") { m.cancelImport() }
             }
@@ -780,6 +806,40 @@ fun ImportScreen(m: AppModel) {
                 BrandButton("CLOSE", filled = false) { m.cancelImport() }
             }
         }
+        Spacer(Modifier.height(32.dp))
+    }
+}
+
+/** Bring your passwords (firmware issue #177): the direct way first, a file second, and what the KEY needs said first. */
+@Composable
+fun ImportStartScreen(m: AppModel) {
+    val c = Brand.c
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+        Row(Modifier.padding(vertical = 14.dp)) {
+            Text("Close", style = Brand.font(15, FontWeight.SemiBold), color = c.brass,
+                modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50)).clickable { m.importStart = false; m.importNote = null }.padding(horizontal = 18.dp, vertical = 12.dp))
+        }
+        Text(KeyMenu.Import.TITLE, style = Brand.headline, color = c.ink)
+        Text(KeyMenu.Import.LINE, style = Brand.font(15), color = c.grey, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
+        // What the KEY needs, before the owner exports anything.
+        OnYourKey(KeyMenu.Prompt.Backup)
+        if (!m.loaded) {
+            Text(KeyMenu.Import.NEED_VAULT, style = Brand.body, color = c.ink, modifier = Modifier.padding(top = 12.dp))
+            Spacer(Modifier.height(12.dp))
+            BrandButton("CHECK MY KEY", enabled = !m.busy) { m.refresh() }
+            m.loading?.let { Text(it, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 8.dp)) }
+            Messages(m, Modifier.padding(top = 12.dp))
+        } else {
+            Spacer(Modifier.height(16.dp))
+            BrandButton(KeyMenu.Import.FROM_APP.uppercase(), enabled = !m.busy && !m.importAsking) { m.onImportFromApp() }
+            Text(KeyMenu.Import.appLine(true), style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 8.dp))
+            m.importNote?.let { Text(it, style = Brand.body, color = c.danger, modifier = Modifier.padding(top = 12.dp)) }
+            Spacer(Modifier.height(18.dp))
+            Card(padding = 0.dp) {
+                SimpleRow("download", KeyMenu.Import.FROM_FILE, KeyMenu.Import.FILE_LINE, big = false) { m.importNote = null; m.onPickImport() }
+            }
+        }
+        Text(KeyMenu.Import.PASSKEYS, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 18.dp))
         Spacer(Modifier.height(32.dp))
     }
 }

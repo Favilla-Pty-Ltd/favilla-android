@@ -156,6 +156,37 @@ object KeyMenu {
         Row.Watch -> if (guided) "Bitcoin > Wallets > Single-sig > Watch-only key" else "Bitcoin > Wallets > Single-sig > Export watch-only"
     }
 
+    // ---- bringing passwords over from another app (firmware issue #177). = KeyMenu.Import in the iPhone app.
+
+    object Import {
+        const val TITLE = "Bring your passwords"
+        const val LINE = "Straight from the password app you use now. No files."
+        const val NOT_NOW = "Not now"
+        const val FROM_APP = "From another app"
+        const val FROM_FILE = "From a file"
+        const val FILE_LINE = "A CSV export, if the other app has no direct way"
+        /** Said first, before the owner exports anything. */
+        const val NEED_VAULT = "First put your KEY in VAULT, with its PIN in."
+        const val PASSKEYS = "Passkeys do not come across. Your KEY makes its own: sign in with the password, then add a new passkey on the site."
+        const val STILL_THERE = "Your passwords are still in the old app. Check a few on your KEY and make a vault backup before you delete them there."
+        const val FILE_STILL = "The file still has every password in it. Delete it."
+        const val NO_APP = "No app on this phone offers its passwords this way. Use a file instead."
+        /** The iPhone's way in: Apple makes the old app start it. */
+        val iphoneSteps = listOf("Open Passwords", "Tap the three dots", "Export Data to Another App", "Choose Favilla")
+        const val IPHONE_OTHERS = "1Password, Bitwarden and Chrome have their own export: look for Export in their settings."
+        fun appLine(android: Boolean): String = if (android) "Pick the app and approve. Your KEY asks for its PIN once." else "The old app hands them to Favilla. Your KEY asks for its PIN once."
+        private fun n(k: Int, one: String, many: String) = "$k " + (if (k == 1) one else many)
+        /** What is about to go, in one or two sentences, before anything is sent. */
+        fun summary(passwords: Int, codes: Int, already: Int, noFit: Int, noRoom: Int): String {
+            var s = n(passwords, "login", "logins") + (if (codes > 0) " and " + n(codes, "sign-in code", "sign-in codes") else "") + " to bring."
+            if (already > 0) s += " $already already on your KEY."
+            if (noFit > 0) s += " " + (if (noFit == 1) "1 does not fit." else "$noFit do not fit.")
+            if (noRoom > 0) s += " No room for $noRoom: your KEY holds 400."
+            return s
+        }
+        fun passkeySites(k: Int): String = if (k == 1) "1 site had a passkey" else "$k sites had a passkey"
+    }
+
     // ---- asking to turn AutoFill on (firmware issue #176). = KeyMenu.AutoFill in the iPhone app.
 
     object AutoFill {

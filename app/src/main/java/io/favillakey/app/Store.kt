@@ -146,6 +146,11 @@ object Store : CounterStore {
         get() = prefs.getBoolean("autofillPutAway", false)
         set(v) { prefs.edit().putBoolean("autofillPutAway", v).apply() }
 
+    /** The owner said "Not now" to "Bring your passwords" on an empty vault (firmware issue #177). */
+    var importOfferPutAway: Boolean
+        get() = prefs.getBoolean("importOfferPutAway", false)
+        set(v) { prefs.edit().putBoolean("importOfferPutAway", v).apply() }
+
     /** Bunker (sign for other apps) on. Off by default. */
     var bunkerOn: Boolean
         get() = prefs.getBoolean("bunkerOn", false)

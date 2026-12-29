@@ -170,13 +170,33 @@ internal object MiniJson {
     private val FAIL = Any()
     private val NULL = Any()
 
+    /** The JSON's depth is bounded by the reader's recursion: a text nested deeper than this is refused. */
+    const val MAX_DEPTH = 64
+
     fun obj(text: String): Map<String, Any?>? {
+        if (tooDeep(text)) return null
         val p = P(text)
         p.ws()
         val v = p.value()
         p.ws()
         @Suppress("UNCHECKED_CAST")
         return if (p.done && v is Map<*, *>) v as Map<String, Any?> else null
+    }
+
+    /** Brackets outside strings never nest deeper than MAX_DEPTH (the text may come from another app). */
+    private fun tooDeep(s: String): Boolean {
+        var depth = 0; var inString = false; var i = 0
+        while (i < s.length) {
+            val ch = s[i]
+            if (inString) { if (ch == '\\') i++ else if (ch == '"') inString = false }
+            else when (ch) {
+                '"' -> inString = true
+                '{', '[' -> { depth++; if (depth > MAX_DEPTH) return true }
+                '}', ']' -> depth--
+            }
+            i++
+        }
+        return false
     }
 
     private class P(val s: String) {

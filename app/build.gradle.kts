@@ -58,6 +58,10 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.credentials:credentials:1.5.0")
+    // Credential Transfer, "From another app" (firmware issue #177). A beta: the version is pinned, and
+    // a change of version is a change to look at (ImportFromApp.kt says what the library does with the hand-over).
+    implementation("androidx.credentials.providerevents:providerevents:1.0.0-beta01")
+    implementation("androidx.credentials.providerevents:providerevents-play-services:1.0.0-beta01")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.browser:browser:1.8.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

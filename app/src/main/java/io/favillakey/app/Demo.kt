@@ -61,6 +61,21 @@ object Demo {
                 if (name == "vault-asking") m.asking = "Hold ENTER on the KEY to save example.com"
                 m.vaultInfo = AppChannel.VaultInfo(0, ByteArray(32), 1797059400, 108, true, 0, "vault.favillakey.io")
                 if (name == "vault-backup") m.backupShown = true
+                // Bringing passwords over (firmware issue #177).
+                if (name == "vault-empty") m.entries = emptyList()
+                if (name == "vault-import") m.importStart = true
+                if (name.startsWith("vault-import-")) {
+                    val rows = listOf(
+                        io.favillakey.protocol.VaultImport.Row("https://github.example/login", "GitHub", "you", "sample-password-1", "", "otpauth://totp/you?secret=JBSWY3DPEHPK3PXP"),
+                        io.favillakey.protocol.VaultImport.Row("https://bank.example", "Bank", "you@example.com", "sample-password-2", "Joint account"),
+                        io.favillakey.protocol.VaultImport.Row("https://mail.example.com", "Mail", "you@example.com", "sample-password-3"),
+                        io.favillakey.protocol.VaultImport.Row("https://travel.example", "Travel", "you", "sample-password-4"),
+                        io.favillakey.protocol.VaultImport.Row("https://old.example", "Old forum", "you", "p\u0007"),
+                    )
+                    m.importPlan = io.favillakey.protocol.VaultImport.plan(rows, "Old Manager", io.favillakey.protocol.VaultImport.OnKey(accounts))
+                    m.importOther = 2
+                    if (name == "vault-import-done") m.importPhase = ImportPhase.Finished(4, emptyList(), emptyList(), "")
+                }
                 if (name.startsWith("vault-link")) BrowserLinkSample.apply(m, name)
             }
             name.startsWith("nostr") -> m.screen = Screen.Nostr

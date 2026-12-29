@@ -63,9 +63,9 @@ class MainActivity : ComponentActivity() {
         if (uri == null) return@registerForActivityResult
         try {
             val text = contentResolver.openInputStream(uri)?.use { String(it.readBytes(), Charsets.UTF_8) } ?: ""
-            model.loadImportCsv(text)
+            model.loadImportCsv(text, uri)
         } catch (e: Exception) {
-            model.error = "That file couldn't be read."
+            model.importNote = "That file couldn't be read."
         }
     }
     private val pickFolderFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -102,7 +102,22 @@ class MainActivity : ComponentActivity() {
         }
         model.onPickImport = {
             try { pickImport.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*")) }
-            catch (e: Exception) { model.error = "No file picker on the phone." }
+            catch (e: Exception) { model.importNote = "No file picker on the phone." }
+        }
+        // "From another app" (firmware issue #177): Android's own picker of password apps, then the hand-over.
+        model.onImportFromApp = {
+            if (!model.importAsking) {
+                model.importAsking = true; model.importNote = null
+                model.scope.launch {
+                    val a = ImportFromApp.ask(this@MainActivity)
+                    model.importAsking = false
+                    when (a) {
+                        is ImportFromApp.Answer.Got -> model.loadImportCxf(a.json)
+                        is ImportFromApp.Answer.Failed -> model.importNote = a.why
+                        ImportFromApp.Answer.Cancelled -> { }
+                    }
+                }
+            }
         }
         model.onPickFolderFiles = {
             // The picker is another activity, so ours stops: the folder stays open behind it for a short while

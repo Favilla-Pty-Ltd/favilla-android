@@ -93,6 +93,8 @@ class AppModel(private val ctx: Context) {
 
     /** Set by the activity: opens a file picker for a CSV export. */
     var onPickImport: (() -> Unit) = {}
+    /** "From another app": MainActivity starts Android's Credential Transfer (it needs the activity). */
+    var onImportFromApp: (() -> Unit) = {}
 
     /** Set by the activity: opens a file picker for files to seal into the folder. */
     var onPickFolderFiles: (() -> Unit) = {}
@@ -171,11 +173,30 @@ class AppModel(private val ctx: Context) {
     // Import
     var importPlan by mutableStateOf<io.favillakey.protocol.VaultImport.Plan?>(null)
     var importPhase by mutableStateOf<ImportPhase?>(null)
+    // Bringing passwords over (firmware issue #177).
+    /** The page that offers the two ways is up. */
+    var importStart by mutableStateOf(false)
+    /** What the last try said, on that page. */
+    var importNote by mutableStateOf<String?>(null)
+    /** Android's picker is up. */
+    var importAsking by mutableStateOf(false)
+    /** The export file the plan came from, so its deletion can be offered; null for a direct hand-over. */
+    var importFile by mutableStateOf<android.net.Uri?>(null)
+    /** What became of the file: null not asked, true deleted, false Android would not. */
+    var importFileGone by mutableStateOf<Boolean?>(null)
+    /** What the hand-over had that does not come across. */
+    var importOther by mutableStateOf(0)
+    /** The owner said "Not now" to the offer on an empty vault. */
+    var importOfferPutAway by mutableStateOf(false)
+    fun putImportOfferAway() { importOfferPutAway = true; Store.importOfferPutAway = true }
+    fun openImport() { error = null; notice = null; importNote = null; importStart = true }
     private var importStop: String? = null
 
     init {
         Store.init(ctx)
         autofillPutAway = Store.autofillPutAway
+        importOfferPutAway = Store.importOfferPutAway
+        ImportFromApp.clean(ctx)
         // A build that does not offer Sign for other apps never leaves its service on from an earlier build.
         if (!Parked.SIGN_FOR_OTHER_APPS && Store.bunkerOn) try { BunkerService.stop(ctx) } catch (e: Exception) { Store.bunkerOn = false }
         BrowserStore.load(ctx)
@@ -366,16 +387,35 @@ class AppModel(private val ctx: Context) {
     }
 
     /** Build a plan from a CSV export's text, using what's on the KEY now. */
-    fun loadImportCsv(text: String) {
+    fun loadImportCsv(text: String, file: android.net.Uri? = null) {
         val parsed = io.favillakey.protocol.VaultImport.rows(text)
-        if (parsed == null) { error = "That file doesn't look like a password export: no password column was found."; return }
+        if (parsed == null) { importNote = "That file doesn't look like a password export: no password column was found."; return }
         val (source, rows) = parsed
         val plan = io.favillakey.protocol.VaultImport.plan(rows, source, io.favillakey.protocol.VaultImport.OnKey(entries))
-        if (plan.items.isEmpty()) { error = "Nothing to import from that file: ${plan.skipped.size} entr${if (plan.skipped.size == 1) "y was" else "ies were"} skipped."; return }
-        importPhase = null; importStop = null; importPlan = plan
+        if (plan.items.isEmpty()) { importNote = "Nothing to bring from that file: ${plan.skipped.size} entr${if (plan.skipped.size == 1) "y was" else "ies were"} skipped."; return }
+        importPhase = null; importStop = null; importFile = file; importFileGone = null; importOther = 0; importStart = false; importPlan = plan
     }
 
-    fun cancelImport() { importStop = "the import was closed"; importPlan = null; importPhase = null }
+    /** Build a plan from another app's direct hand-over (FIDO CXF 1.0). The text is not kept. */
+    fun loadImportCxf(json: String) {
+        val got = io.favillakey.protocol.VaultImport.readCxf(json)
+        if (got == null) { importNote = "The other app's hand-over couldn't be read. Use a file instead."; return }
+        val plan = io.favillakey.protocol.VaultImport.plan(got.rows, got.exporter.ifEmpty { "another app" }, io.favillakey.protocol.VaultImport.OnKey(entries))
+        if (plan.items.isEmpty()) {
+            importNote = if (plan.skipped.isEmpty()) "The other app handed over no logins." else "Nothing new to bring: ${plan.skipped.size} entr${if (plan.skipped.size == 1) "y was" else "ies were"} skipped."
+            return
+        }
+        importPhase = null; importStop = null; importFile = null; importFileGone = null; importOther = got.other + got.noPassword; importStart = false; importPlan = plan
+    }
+
+    /** Delete the export file, if Android lets this app. */
+    fun deleteImportFile() {
+        val uri = importFile ?: return
+        importFileGone = try { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, uri) } catch (e: Exception) { false }
+        if (importFileGone == true) importFile = null
+    }
+
+    fun cancelImport() { importStop = "the import was closed"; importPlan = null; importPhase = null; importFile = null; importFileGone = null }
     fun stopImport(why: String) { if (importPhase is ImportPhase.Pin || importPhase is ImportPhase.Sending) importStop = why }
 
     /** Run the import window for the current plan. */

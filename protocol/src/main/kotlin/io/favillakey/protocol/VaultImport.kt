@@ -47,10 +47,27 @@ object VaultImport {
 
     class Skipped(val label: String, val why: String)
 
+    const val KEY_HOLDS = 400   // records on the KEY, passkeys and passwords together (KEY 11dr)
+    const val ALREADY = "already on the KEY"
+    const val ALREADY_CODE = "a code for this site is already on the KEY"
+    const val NO_ROOM = "the KEY is full: it holds 400"
+    const val OVER_WINDOW = "over the 300 the KEY takes in one import"
+
+    /** The numbers shown before anything is sent (firmware issue #177). */
+    class Counts(val passwords: Int, val codes: Int, val already: Int, val noFit: Int, val noRoom: Int, val leftOut: Int)
+
     class Plan(val source: String = "", val items: MutableList<Item> = ArrayList(), val skipped: MutableList<Skipped> = ArrayList()) {
         val passwords: Int get() = items.count { it.kind == Kind.PASSWORD }
         val codes: Int get() = items.count { it.kind == Kind.CODE }
         val cutNotes: Int get() = items.count { it.noteCut }
+        /** What goes, what is on the KEY already, what does not fit, what there is no room for, and the rest
+         *  (listed twice, no password). */
+        val counts: Counts get() {
+            val already = skipped.count { it.why == ALREADY || it.why == ALREADY_CODE }
+            val noRoom = skipped.count { it.why == NO_ROOM || it.why == OVER_WINDOW }
+            val leftOut = skipped.count { it.why == "no password" || it.why.startsWith("same login as") || it.why.startsWith("listed twice") }
+            return Counts(passwords, codes, already, skipped.size - already - noRoom - leftOut, noRoom, leftOut)
+        }
     }
 
     class Row(var url: String = "", var name: String = "", var user: String = "", var pass: String = "", var note: String = "", var otp: String = "")
@@ -60,8 +77,13 @@ object VaultImport {
     class OnKey {
         val pairs = HashSet<String>()
         val codeSites = HashSet<String>()
+        /** How many records the KEY's list has, passkeys and passwords together. */
+        var records = 0
+        /** How many more the KEY can hold. */
+        val room: Int get() = maxOf(0, KEY_HOLDS - records)
         constructor()
         constructor(entries: List<AppChannel.ListEntry>) {
+            records = entries.size
             for (e in entries) {
                 pairs.add(key(e.site, e.user))
                 for (w in e.websites ?: emptyList()) pairs.add(key(w, e.user))
@@ -91,7 +113,7 @@ object VaultImport {
                 if (why != null) {
                     p.skipped.add(Skipped(label, why))
                 } else if (seen.contains(k)) {
-                    p.skipped.add(Skipped(label, "already on the KEY")); passwordSite = site
+                    p.skipped.add(Skipped(label, ALREADY)); passwordSite = site
                 } else {
                     val twin = taken[k]?.firstOrNull { it.first == r.pass }
                     if (twin != null) {
@@ -123,7 +145,7 @@ object VaultImport {
                         s.isEmpty() -> p.skipped.add(Skipped(codeLabel, "no site"))
                         bytes(s) > AppChannel.PW_SITE_MAX || bytes(account) > AppChannel.PW_FIELD_MAX || !AppChannel.pwTextOK(s) || !AppChannel.pwTextOK(account) ->
                             p.skipped.add(Skipped(codeLabel, "too long for the KEY"))
-                        codeSeen.contains(s.lowercase()) -> p.skipped.add(Skipped(codeLabel, "a code for this site is already on the KEY"))
+                        codeSeen.contains(s.lowercase()) -> p.skipped.add(Skipped(codeLabel, ALREADY_CODE))
                         else -> { p.items.add(Item(Kind.CODE, s, account, digits = c.digits, period = c.period, secret = c.secret)); codeSeen.add(s.lowercase()) }
                     }
                 }
@@ -138,10 +160,120 @@ object VaultImport {
             it.siteOverride = main
         }
         if (p.items.size > MAX_ITEMS) {
-            for (it in p.items.subList(MAX_ITEMS, p.items.size)) p.skipped.add(Skipped(it.label + (if (it.kind == Kind.CODE) ", code" else ""), "over the 300 the KEY takes in one import"))
+            for (it in p.items.subList(MAX_ITEMS, p.items.size)) p.skipped.add(Skipped(it.label + (if (it.kind == Kind.CODE) ", code" else ""), OVER_WINDOW))
             while (p.items.size > MAX_ITEMS) p.items.removeAt(p.items.size - 1)
         }
+        // The KEY holds 400 records: passwords past its room are said before anything is sent. A code
+        // whose password is not going is left too, unless the site is on the KEY already.
+        var room = onKey.room
+        val dropped = HashSet<String>()
+        val kept = ArrayList<Item>()
+        for (it in p.items) {
+            if (it.kind == Kind.PASSWORD) {
+                if (room > 0) { room--; kept.add(it) }
+                else { p.skipped.add(Skipped(it.label, NO_ROOM)); dropped.add(it.realSite.lowercase()) }
+            } else kept.add(it)
+        }
+        if (dropped.isNotEmpty()) {
+            val going = kept.filter { it.kind == Kind.PASSWORD }.map { it.realSite.lowercase() }.toHashSet()
+            val codes = kept.filter { it.kind == Kind.CODE && it.realSite.lowercase() in dropped && it.realSite.lowercase() !in going }
+            for (c in codes) { kept.remove(c); p.skipped.add(Skipped(c.label + ", code", NO_ROOM)) }
+            p.items.clear(); p.items.addAll(kept)
+        }
         return p
+    }
+
+    // ---- FIDO CXF 1.0 (firmware issue #177): what another password app hands over directly.
+
+    /** One CXF item, whichever way it came: Android's JSON, or the iPhone's own types. */
+    class CxfItem(val title: String, val subtitle: String, val urls: List<String>, val creds: List<CxfCred>)
+
+    sealed class CxfCred {
+        class Basic(val user: String, val pass: String) : CxfCred()
+        /** `secret` is base32, as CXF writes it. */
+        class Totp(val secret: String, val digits: Int, val period: Int, val algorithm: String, val user: String) : CxfCred()
+        class Passkey(val rpId: String) : CxfCred()
+        class Note(val text: String) : CxfCred()
+        object Other : CxfCred()
+    }
+
+    /** What a hand-over held: the rows for the planner, and what will not come across. */
+    class Gathered(val exporter: String, val rows: List<Row>, val passkeySites: List<String>, val passkeys: Int, val noPassword: Int, val other: Int)
+
+    /** The otpauth link for a CXF code, so the planner reads it as it reads a file's. */
+    fun otpLink(t: CxfCred.Totp): String {
+        fun enc(s: String): String = s.toByteArray().joinToString("") { b ->
+            val c = b.toInt() and 0xFF
+            if ((c in 0x30..0x39) || (c in 0x41..0x5A) || (c in 0x61..0x7A)) c.toChar().toString() else "%%%02X".format(c)
+        }
+        val alg = t.algorithm.uppercase().replace("-", "").ifEmpty { "SHA1" }
+        return "otpauth://totp/${enc(t.user)}?secret=${enc(t.secret.replace(" ", "").replace("=", ""))}&digits=${t.digits}&period=${t.period}&algorithm=$alg"
+    }
+
+    /** One row per item with a login or a code. Passkeys never come across: their sites are listed. */
+    fun gather(exporter: String, items: List<CxfItem>): Gathered {
+        val rows = ArrayList<Row>(); val sites = ArrayList<String>()
+        var passkeys = 0; var noPassword = 0; var other = 0
+        for (item in items) {
+            var user = ""; var pass = ""; val notes = ArrayList<String>()
+            var hasAuth = false; var hasOther = false; var hasPasskey = false
+            var totp: CxfCred.Totp? = null
+            for (c in item.creds) when (c) {
+                is CxfCred.Basic -> { hasAuth = true; if (user.isEmpty()) user = c.user; if (pass.isEmpty()) pass = c.pass }
+                is CxfCred.Totp -> if (totp == null) totp = c
+                is CxfCred.Passkey -> {
+                    passkeys++; hasPasskey = true
+                    val site = c.rpId.trim().lowercase().ifEmpty { normSite(item.urls.firstOrNull() ?: "", item.title) }
+                    if (site.isNotEmpty() && site !in sites) sites.add(site)
+                }
+                is CxfCred.Note -> { val t = c.text.trim(); if (t.isNotEmpty()) notes.add(t) }
+                CxfCred.Other -> hasOther = true
+            }
+            val code = totp
+            if (hasAuth || code != null) {
+                if (pass.isEmpty() && code == null) { noPassword++; continue }
+                val sub = item.subtitle.trim()
+                if (hasAuth && sub.isNotEmpty() && sub != user) notes.add(0, sub)
+                if (user.isEmpty() && code != null) user = code.user
+                rows.add(Row(url = item.urls.firstOrNull() ?: "", name = item.title, user = user, pass = pass,
+                    note = if (pass.isEmpty()) "" else notes.joinToString("\n"), otp = if (code == null) "" else otpLink(code)))
+            } else if (!hasPasskey && (hasOther || notes.isNotEmpty() || item.creds.isEmpty())) other++
+        }
+        return Gathered(exporter, rows, sites, passkeys, noPassword, other)
+    }
+
+    /** Read a CXF 1.0 JSON text: the header with its accounts, or one account. Null if it is not CXF. */
+    fun readCxf(json: String): Gathered? = MiniJson.obj(json)?.let { readCxf(it) }
+
+    fun readCxf(root: Map<String, Any?>): Gathered? {
+        fun str(v: Any?): String = when (v) {
+            is String -> v
+            is Map<*, *> -> (v["value"] as? String) ?: ""       // an editable field
+            else -> ""
+        }
+        fun int(v: Any?, d: Int): Int = when (v) { is Number -> v.toInt(); is String -> v.toIntOrNull() ?: d; else -> d }
+        val accounts: List<*> = (root["accounts"] as? List<*>) ?: if (root["items"] is List<*>) listOf(root) else return null
+        val items = ArrayList<CxfItem>()
+        for (a in accounts) {
+            val list = ((a as? Map<*, *>)?.get("items") as? List<*>) ?: continue
+            for (raw in list) {
+                val it = raw as? Map<*, *> ?: continue
+                val urls = (((it["scope"] as? Map<*, *>)?.get("urls")) as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                val creds = ArrayList<CxfCred>()
+                for (cr in (it["credentials"] as? List<*>) ?: emptyList<Any?>()) {
+                    val c = cr as? Map<*, *> ?: continue
+                    creds.add(when (c["type"]) {
+                        "basic-auth" -> CxfCred.Basic(str(c["username"]), str(c["password"]))
+                        "totp" -> CxfCred.Totp(str(c["secret"]), int(c["digits"], 6), int(c["period"], 30), str(c["algorithm"]), str(c["username"]))
+                        "passkey" -> CxfCred.Passkey(str(c["rpId"]))
+                        "note" -> CxfCred.Note(str(c["content"]))
+                        else -> CxfCred.Other
+                    })
+                }
+                items.add(CxfItem(str(it["title"]), str(it["subtitle"]), urls, creds))
+            }
+        }
+        return gather(str(root["exporterDisplayName"]), items)
     }
 
     /** Why one password can't go in, or null. */
