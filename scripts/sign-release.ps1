@@ -118,8 +118,14 @@ Write-Host "apksigner now asks for the keystore's password. It is not shown as y
     --out $Out $Apk
 if ($LASTEXITCODE -ne 0) { Stop-With "apksigner did not sign it (a wrong password, or a wrong alias). Nothing was changed." }
 
+# Windows PowerShell 5.1 turns anything a program prints as a warning into an error that stops the
+# script when errors are set to stop. apksigner may print warnings while it verifies, so for this one
+# call errors do not stop the script; its own exit code is what is checked.
+$ErrorActionPreference = "Continue"
 $report = & java -jar $Apksigner verify --min-sdk-version 24 --verbose --print-certs $Out 2>&1 | ForEach-Object { "$_" }
-if ($LASTEXITCODE -ne 0) {
+$verified = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+if ($verified -ne 0) {
     $report | ForEach-Object { Write-Host $_ }
     Remove-Item -LiteralPath $Out -ErrorAction SilentlyContinue
     Stop-With "The signed file did not verify, so it was deleted."
