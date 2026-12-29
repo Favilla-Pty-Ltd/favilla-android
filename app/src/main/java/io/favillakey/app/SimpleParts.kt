@@ -65,6 +65,10 @@ import io.favillakey.protocol.KeyMenu
 object Parked {
     /** The quantum vault. While false nothing offers a new vault; one already on the phone still shows and opens. */
     const val QUANTUM_VAULT = false
+    /** Sign for other apps (the bunker). Its service has only ever been compiled, never run against a KEY, so the
+     *  build people download does not offer it (firmware issue #174): the Settings section is not drawn and the
+     *  service is not started. A debug build keeps it, with its bench note, until the bench has proved it. */
+    val SIGN_FOR_OTHER_APPS: Boolean get() = BuildConfig.DEBUG
 }
 
 object Simple {

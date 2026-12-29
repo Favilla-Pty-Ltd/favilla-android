@@ -435,7 +435,7 @@ fun NostrScreen(m: AppModel, client: NostrClient) {
             TopBar(left = { RoundButton(label = "Home", onClick = { m.go(Screen.Home) }) { Icon(Glyph.Close, c.brass, 18.dp) } })
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text("The Nostr client can't start", style = Brand.headline, color = c.ink)
-                Text(client.problem ?: "It isn't available in this run.", style = Brand.body, color = c.grey)
+                Text(client.problem ?: "The client is missing from this copy of the app. Install Favilla again.", style = Brand.body, color = c.grey)
                 BrandButton("BACK TO HOME", filled = false) { m.go(Screen.Home) }
             }
         }
@@ -524,8 +524,8 @@ fun SettingsScreen(m: AppModel, providerOn: Boolean, openProviderSettings: () ->
                     Text("Link: " + NostrLink.state, style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 8.dp))
                 }
             }
-            SectionLabel("Sign for other apps", Modifier.padding(top = 10.dp))
-            Card {
+            if (Parked.SIGN_FOR_OTHER_APPS) SectionLabel("Sign for other apps", Modifier.padding(top = 10.dp))
+            if (Parked.SIGN_FOR_OTHER_APPS) Card {
                 val bunkerCtx = androidx.compose.ui.platform.LocalContext.current
                 var bunker by remember { mutableStateOf(Store.bunkerOn) }
                 Text("The bunker (NIP-46)", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)

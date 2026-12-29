@@ -71,7 +71,8 @@ tap "BITCOIN" && page bitcoin "Bitcoin"
 home
 tap "Settings" && page settings "Done"
 for i in 1 2 3 4 5 6; do adb shell input swipe 500 1800 500 300 200; sleep 1; done; sleep 1
-page settings-end "beta"
+page settings-end "beta" "Not run against"
+grep -q "SIGN FOR OTHER APPS\|The bunker" ui.xml && fail "the release build offers Sign for other apps"
 
 # What the release build wrote to the phone's log, and whether it stopped.
 adb logcat -d > release-logcat.txt

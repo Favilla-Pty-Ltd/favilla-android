@@ -8,6 +8,7 @@
 # The artifact is one folder, copied to a USB stick as it is:
 #   favilla-android-<build>-release-unsigned.apk   the build, already aligned
 #   sign-release.ps1                               this script
+#   sign-release.cmd                               double-click this to run the script
 #   apksigner.jar, apksigner-LICENSE.txt           Android's signer (Apache 2.0)
 #   SHA256SUMS                                     the checksums of the APK and of apksigner.jar
 #
@@ -15,7 +16,7 @@
 #   1. checks the unsigned APK and apksigner.jar against SHA256SUMS, and stops if either differs
 #   2. checks the APK's alignment itself (it does not run zipalign: no other tool is needed)
 #   3. signs with the key at C:\FavillaKeys\favilla-release.jks, alias favilla, v2 and v3
-#   4. verifies the signed file
+#   4. verifies the signed file, and that its certificate is the app signing key's (else deletes it)
 #   5. prints the file's SHA-256 and the signing certificate's SHA-256
 #
 # What it writes: the signed APK and its checksum (<signed>.apk.sha256), beside the unsigned APK.
@@ -24,14 +25,20 @@
 # The password: apksigner asks for it at its own prompt and does not show it. This script never
 # sees it, and it is never written to a file, a log or the command line.
 #
-# Needs Java (17 or newer; 21 is on the Forge). Run it from the folder on the stick:
+# Needs Java (17 or newer; 21 is on the Forge). Double-click sign-release.cmd in the same folder: it
+# runs this script from that folder and keeps the window open. By hand it is:
 #   powershell -ExecutionPolicy Bypass -File .\sign-release.ps1
 param(
     [string]$Apk = "",              # default: the newest *-release-unsigned.apk beside this script
     [string]$Alias = "favilla",
     [string]$Out = "",              # default: the same name without "-unsigned", beside the unsigned APK
-    [string]$TestKeystore = ""      # CI only: a throwaway key. The owner's key is read from one place only.
+    [string]$TestKeystore = "",     # CI only: a throwaway key. The owner's key is read from one place only.
+    [string]$TestCertificate = ""   # CI only, with -TestKeystore: the certificate the throwaway key must have.
 )
+# The app signing key's certificate (SHA-256). Anything signed with another key is deleted and the script
+# stops: a file signed with the wrong key would not install over the app people already have.
+$Certificate = "F8:B9:52:2D:E1:63:CA:85:50:72:D4:F5:CD:34:C2:0D:B5:03:CD:0D:8E:1A:56:23:54:EB:50:EC:39:70:50:72"
+if ($TestKeystore) { $Certificate = $TestCertificate }
 # The one place the app signing key is read from.
 $Keystore = "C:\FavillaKeys\favilla-release.jks"
 if ($TestKeystore) { $Keystore = $TestKeystore }
@@ -141,6 +148,10 @@ $who = ($report | Where-Object { $_ -match "certificate DN:" } | Select-Object -
 $cert = ($report | Where-Object { $_ -match "certificate SHA-256 digest:" } | Select-Object -First 1) -replace "^.*digest:\s*", ""
 if (-not $cert) { Stop-With "Could not read the certificate's SHA-256 from apksigner. The signed file is at $Out but was not fully checked." }
 $certColons = (($cert.ToUpper() -split "(.{2})") | Where-Object { $_ }) -join ":"
+if ($Certificate -and ($certColons -ne $Certificate.ToUpper())) {
+    Remove-Item -LiteralPath $Out -ErrorAction SilentlyContinue
+    Stop-With "This was signed with another key than the app signing key (its certificate is $certColons), so the signed file was deleted. The keystore at $Keystore is not the right one."
+}
 $file = (Get-FileHash -LiteralPath $Out -Algorithm SHA256).Hash.ToLower()
 
 Write-Host ""
