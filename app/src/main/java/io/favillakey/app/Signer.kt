@@ -123,18 +123,23 @@ object Signer {
         }
     }
 
-    /** Signatures in flight and just made, by app and event: the content provider and the sheet asking for
-     *  the same event share one request to the KEY, so the KEY is never asked twice for it. In memory, for
-     *  a minute; a signed event is public the moment the app has it. */
-    private val jobs = java.util.concurrent.ConcurrentHashMap<String, kotlin.Pair<Long, kotlinx.coroutines.Deferred<LinkEvent>>>()
+    /** Signatures waiting, with the KEY and just made, by app and event: the content provider and the sheet
+     *  asking for the same event share one request to the KEY, so the KEY is never asked twice for it. In
+     *  memory, for a minute; a signed event is public the moment the app has it. */
+    private val jobs = java.util.concurrent.ConcurrentHashMap<String, kotlin.Pair<Long, io.favillakey.protocol.SignTurns.Job<LinkEvent>>>()
+    /** One signature with the KEY at a time, what a person did first; at most ten relay sign-ins waiting. */
+    val turns = io.favillakey.protocol.SignTurns(scope, maxQuiet = 10)
 
-    fun signJob(ctx: Context, app: SignerApp, event: Nip46Client.Unsigned): kotlinx.coroutines.Deferred<LinkEvent> {
+    /** Queue a signature, or join the one already queued for the same event. `quiet`: the app made it by
+     *  itself (the content provider says so by the kind); the sheet always passes false. Null: too many of
+     *  those are waiting already, and this one is refused at once. */
+    fun signJob(ctx: Context, app: SignerApp, event: Nip46Client.Unsigned, quiet: Boolean = false): io.favillakey.protocol.SignTurns.Job<LinkEvent>? {
         val key = app.pkg + "|" + app.cert + "|" + LinkEvent.rumor(app.owner, event.createdAt, event.kind, event.tags, event.content).id
         val now = System.currentTimeMillis()
         for (k in jobs.keys) { val j = jobs[k] ?: continue; if (now - j.first > 60_000) jobs.remove(k) }
         synchronized(jobs) {
             jobs[key]?.let { return it.second }
-            val d = scope.async {
+            val job = turns.start(quiet) {
               try {
                 val r = viaBus(ctx, app, Nip55.SIGN_EVENT, listOf(event.json(app.owner)), 75)
                 val result = r.result ?: throw KeyFailure(if (r.error.isNullOrBlank()) "Not signed: declined on your KEY, or nobody pressed in time." else "Not signed. Your KEY said: ${r.error!!.take(80)}")
@@ -148,8 +153,9 @@ object Signer {
                 throw e
               }
             }
-            jobs[key] = now to d
-            return d
+            if (job == null) { KeyClient.log("signer: ${app.pkg} kind ${event.kind} refused at once, ${turns.quietWaiting} already waiting"); return null }
+            jobs[key] = now to job
+            return job
         }
     }
 

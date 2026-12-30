@@ -326,6 +326,82 @@ class SignerAppsTest {
         for (k in listOf(22242, 24242, 27235, 10002, 31234, 30078)) assertTrue(Nip55.asksByItself(k))
     }
 
+    // ---- one signature at a time (the review of run 140)
+
+    /** Times here are a tenth of the real ones: the KEY takes 140 ms a signature, the limit from a
+     *  request's turn is 500 ms. */
+    private fun twenty(maxQuiet: Int): List<SignTurns.Answer<Int>?> = runBlocking(kotlinx.coroutines.Dispatchers.Default) {
+        val turns = SignTurns(this, maxQuiet)
+        var atOnce = 0; var most = 0
+        val lock = Any()
+        (0 until 20).map { n ->
+            // twenty relay sign-ins at the same moment, as when the app comes up
+            val job = turns.start(quiet = true) {
+                synchronized(lock) { atOnce++; most = maxOf(most, atOnce) }
+                kotlinx.coroutines.delay(140)
+                synchronized(lock) { atOnce-- }
+                n
+            }
+            async { job?.let { turns.answer(it, askingMs = 500, queueMs = 4000) } }
+        }.map { it.await() }.also { assertEquals("the KEY is given one at a time", 1, most) }
+    }
+
+    @Test fun twentyRelaySignInsAtOnceNeverOpenAPage() {
+        // With room for all twenty: every one is signed, though the last waited 2.7 s (27 s on a KEY) for its turn.
+        val all = twenty(maxQuiet = 20)
+        assertEquals(20, all.size)
+        for ((n, a) in all.withIndex()) assertEquals(n, (a as SignTurns.Answer.Done).result.getOrNull())
+        // As built (ten at most): the first ten are signed, the rest refused at once. None is "asking" (null).
+        val ten = twenty(maxQuiet = 10)
+        assertEquals(10, ten.count { it is SignTurns.Answer.Done })
+        assertEquals(10, ten.count { it == null })
+        assertTrue(ten.none { it is SignTurns.Answer.Asking })
+    }
+
+    @Test fun theTimeLimitCountsFromTheRequestsOwnTurn() = runBlocking(kotlinx.coroutines.Dispatchers.Default) {
+        val turns = SignTurns(this)
+        // one ahead that takes 400 ms; ours takes 300 ms: 700 ms from the call, past the 500 ms limit, but within it from its turn
+        val first = turns.start(quiet = false) { kotlinx.coroutines.delay(400); "first" }!!
+        val ours = turns.start(quiet = false) { kotlinx.coroutines.delay(300); "ours" }!!
+        val a = turns.answer(ours, askingMs = 500, queueMs = 4000)
+        assertEquals("ours", (a as SignTurns.Answer.Done).result.getOrNull())
+        assertEquals("first", first.result.await())
+    }
+
+    @Test fun aKeyThatIsAskingOpensThePageOnlyForWhatAPersonDid() = runBlocking(kotlinx.coroutines.Dispatchers.Default) {
+        val turns = SignTurns(this)
+        val note = turns.start(quiet = false) { kotlinx.coroutines.delay(600); "note" }!!
+        assertTrue(turns.answer(note, askingMs = 200, queueMs = 2000) is SignTurns.Answer.Asking)
+        assertEquals("note", note.result.await())                 // the request goes on: the sheet joins it
+        val relay = turns.start(quiet = true) { kotlinx.coroutines.delay(600); "relay" }!!
+        assertTrue(turns.answer(relay, askingMs = 200, queueMs = 2000) is SignTurns.Answer.Refuse)
+        relay.result.await()
+        assertEquals(0, turns.quietWaiting)
+    }
+
+    @Test fun whatAPersonDidGoesAheadOfWhatTheAppSignsByItself() = runBlocking(kotlinx.coroutines.Dispatchers.Default) {
+        val turns = SignTurns(this)
+        val order = java.util.Collections.synchronizedList(ArrayList<String>())
+        val jobs = ArrayList<SignTurns.Job<Boolean>>()
+        jobs.add(turns.start(quiet = true) { kotlinx.coroutines.delay(100); order.add("relay 1") }!!)
+        kotlinx.coroutines.delay(20)
+        jobs.add(turns.start(quiet = true) { order.add("relay 2") }!!)
+        jobs.add(turns.start(quiet = true) { order.add("relay 3") }!!)
+        jobs.add(turns.start(quiet = false) { order.add("note") }!!)
+        jobs.forEach { it.result.await() }
+        assertEquals(listOf("relay 1", "note", "relay 2", "relay 3"), order)
+    }
+
+    @Test fun aFailureGivesTheTurnUp() = runBlocking(kotlinx.coroutines.Dispatchers.Default) {
+        val turns = SignTurns(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default))
+        val bad = turns.start<String>(quiet = true) { throw KeyAway("locked") }!!
+        val a = turns.answer(bad, askingMs = 500, queueMs = 2000)
+        assertTrue((a as SignTurns.Answer.Done).result.exceptionOrNull() is KeyAway)
+        val next = turns.start(quiet = true) { "ok" }!!
+        assertEquals("ok", (turns.answer(next, askingMs = 500, queueMs = 2000) as SignTurns.Answer.Done).result.getOrNull())
+        assertEquals(0, turns.quietWaiting)
+    }
+
     // ---- NIP-55: who asked, and whether to go on
 
     private val caller = Nip55.Caller("com.example.client", cert)

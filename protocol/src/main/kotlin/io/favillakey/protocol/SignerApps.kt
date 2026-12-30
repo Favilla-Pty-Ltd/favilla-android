@@ -21,6 +21,7 @@
 // Everything here is plain Kotlin and tested on Linux (SignerAppsTest).
 package io.favillakey.protocol
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Base64
@@ -340,6 +341,67 @@ class Nip46Bus(
             val left = end - System.currentTimeMillis()
             return kotlinx.coroutines.withTimeoutOrNull(maxOf(left, 1)) { w.done.await() } ?: throw KeyFailure("Your KEY did not answer in time.")
         } finally { waiters.remove(id) }
+    }
+}
+
+// MARK: - One signature at a time, and what to tell an app that asked in the background
+
+/** The KEY signs one event at a time (about 1.4 s each). When an app comes up, many relays ask at once:
+ *  the phone gives the KEY one at a time, what a person did ahead of what the app signs by itself, and
+ *  the time allowed for the KEY to answer is counted from a request's own turn, never from when it joined
+ *  the queue (firmware issue #181, the review of run 140: counted from the call, the fourth relay in the
+ *  queue timed out by waiting and opened a page). */
+class SignTurns(private val scope: kotlinx.coroutines.CoroutineScope, private val maxQuiet: Int = 10) {
+    class Job<T>(val quiet: Boolean, val started: kotlinx.coroutines.CompletableDeferred<Unit>, val result: kotlinx.coroutines.Deferred<T>)
+
+    /** What the background way in tells the app. */
+    sealed class Answer<out T> {
+        /** The KEY answered, or failed, in time. */
+        class Done<T>(val result: Result<T>) : Answer<T>()
+        /** The KEY has had it for a while and is asking on its screen: the app may open the sheet (null). */
+        object Asking : Answer<Nothing>()
+        /** No page for this one: `rejected`. */
+        object Refuse : Answer<Nothing>()
+    }
+
+    private val lock = Any()
+    private var busy = false
+    private val byHand = ArrayDeque<kotlinx.coroutines.CompletableDeferred<Unit>>()
+    private val bySelf = ArrayDeque<kotlinx.coroutines.CompletableDeferred<Unit>>()
+    private var quietOpen = 0
+    /** Requests an app made by itself that are waiting or with the KEY. */
+    val quietWaiting: Int get() = synchronized(lock) { quietOpen }
+
+    private suspend fun turn(quiet: Boolean) {
+        val go = synchronized(lock) {
+            if (!busy) { busy = true; null } else kotlinx.coroutines.CompletableDeferred<Unit>().also { (if (quiet) bySelf else byHand).addLast(it) }
+        }
+        go?.await()
+    }
+    private fun release() = synchronized(lock) {
+        val next = byHand.removeFirstOrNull() ?: bySelf.removeFirstOrNull()
+        if (next == null) busy = false else next.complete(Unit)
+    }
+
+    /** Queue one signature. Null: it is one an app made by itself and `maxQuiet` of those are already
+     *  waiting, so it is refused at once (a relay asks again later) instead of holding the app's thread. */
+    fun <T> start(quiet: Boolean, work: suspend () -> T): Job<T>? {
+        synchronized(lock) { if (quiet) { if (quietOpen >= maxQuiet) return null; quietOpen++ } }
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val result = scope.async {
+            turn(quiet)
+            started.complete(Unit)
+            try { work() } finally { release(); if (quiet) synchronized(lock) { quietOpen-- } }
+        }
+        return Job(quiet, started, result)
+    }
+
+    /** Wait for a job's turn (at most `queueMs`), then for the KEY (at most `askingMs`, counted from the
+     *  turn). What an app signs by itself never gets Asking: a page for a relay sign-in is never right. */
+    suspend fun <T> answer(job: Job<T>, askingMs: Long = 5000, queueMs: Long = 40_000): Answer<T> {
+        kotlinx.coroutines.withTimeoutOrNull(queueMs) { job.started.await() } ?: return if (job.quiet) Answer.Refuse else Answer.Asking
+        val r = kotlinx.coroutines.withTimeoutOrNull(askingMs) { runCatching { job.result.await() } } ?: return if (job.quiet) Answer.Refuse else Answer.Asking
+        return Answer.Done(r)
     }
 }
 

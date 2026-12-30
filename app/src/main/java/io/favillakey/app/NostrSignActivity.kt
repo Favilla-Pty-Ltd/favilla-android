@@ -166,7 +166,7 @@ class NostrSignActivity : ComponentActivity() {
                             // for in the background (the content provider) is joined here, not asked for again.
                             headline = "Signing " + Nip55.kindName(v.event.kind); line = "Sent to your KEY"
                             val waiting = scope.launch { kotlinx.coroutines.delay(1500); onKey = true }
-                            val ev = try { Signer.signJob(this@NostrSignActivity, v.app, v.event).await() } finally { waiting.cancel() }
+                            val ev = try { (Signer.signJob(this@NostrSignActivity, v.app, v.event) ?: throw KeyFailure("Your KEY has too many requests waiting. Try again in a moment.")).result.await() } finally { waiting.cancel() }
                             queue.removeFirst(); answers.add(Nip55.Answer(packageName, req.id, ev.sig ?: "", ev.json))
                         }
                     }

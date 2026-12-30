@@ -25,6 +25,7 @@ import android.net.Uri
 import android.os.Binder
 import io.favillakey.protocol.KeyAway
 import io.favillakey.protocol.Nip55
+import io.favillakey.protocol.SignTurns
 import io.favillakey.protocol.hex
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -76,22 +77,31 @@ class NostrSignProvider : ContentProvider() {
         } catch (e: Exception) { null }
     }
 
-    /** A signature. With the KEY in reach and signing by itself this returns it in a second or two. When
-     *  the KEY has not answered in 5 s it is asking on its screen: null, so the app opens the sheet, which
-     *  joins the same request and says "check your KEY". When the KEY is away, what an app signs by itself
-     *  is refused outright (so relay sign-ins do not each open a page) and what a person asked for goes
-     *  to the sheet, which says why. */
+    /** A signature. The KEY signs one at a time, so requests wait their turn (what a person did first), and
+     *  the 5 s the KEY is given are counted from this request's own turn, not from the call: twenty relays
+     *  asking at once are each signed in turn, none times out by waiting (the review of run 140).
+     *   - what an app signs by itself (relay sign-ins) is never answered null: signed, or `rejected`. More
+     *     than ten of those waiting, the rest are `rejected` at once; the relay asks again later.
+     *   - what a person did, when the KEY has had it 5 s without answering: the KEY is asking on its screen.
+     *     null, so the app opens the sheet, which joins the same request and says "check your KEY".
+     *   - the KEY away: what an app signs by itself is `rejected`; what a person did goes to the sheet,
+     *     which says why. */
     private fun sign(app: io.favillakey.protocol.SignerApp, payload: String): Cursor? {
         val ctx = context ?: return null
         val v = Nip55.decide(Nip55.Request(Nip55.SIGN_EVENT, payload, null, null, null), Nip55.Caller(app.pkg, app.cert), listOf(app), on = true) as? Nip55.Verdict.Sign ?: return null
         val quiet = Nip55.asksByItself(v.event.kind)
         if (Signer.away) return if (quiet) rejected() else null
-        val job = Signer.signJob(ctx, app, v.event)
-        val got = runBlocking { withTimeoutOrNull(5000) { runCatching { job.await() } } } ?: return null
-        val ev = got.getOrNull()
-        if (ev != null) return row(ev.sig ?: "", ev.json)
-        // Away: as above. Declined on the KEY, or dropped: refused, so the same request does not come round again as a page.
-        return if (got.exceptionOrNull() is KeyAway && !quiet) null else rejected()
+        val job = Signer.signJob(ctx, app, v.event, quiet) ?: return rejected()
+        return when (val a = runBlocking { Signer.turns.answer(job) }) {
+            is SignTurns.Answer.Asking -> null
+            is SignTurns.Answer.Refuse -> rejected()
+            is SignTurns.Answer.Done -> {
+                val ev = a.result.getOrNull()
+                if (ev != null) row(ev.sig ?: "", ev.json)
+                // Away: as above. Declined on the KEY, or dropped: refused, so the same request does not come round again as a page.
+                else if (a.result.exceptionOrNull() is KeyAway && !job.quiet) null else rejected()
+            }
+        }
     }
 
     /** Encrypt or decrypt. Never a page: an app asks for these all the time, by itself. Answered within
