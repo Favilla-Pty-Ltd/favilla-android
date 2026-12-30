@@ -39,7 +39,8 @@ object Demo {
         when {
             name.startsWith("home") || name.startsWith("unpaired") -> m.screen = Screen.Home
             // The hand-over page, waiting for NOSTR over Bluetooth with the KEY on Wi-Fi (firmware issue #180).
-            name.startsWith("to-nostr") -> { m.life = 2; m.switchTo = 3; m.screen = Screen.Home }
+            // (switchTo is set by MainActivity: it is declared after the model's start-up, where this runs.)
+            name.startsWith("to-nostr") -> { m.life = 2; m.screen = Screen.Home }
             name.startsWith("pair") -> {
                 m.screen = Screen.Pair
                 if (name == "pair-autofill") { m.paired = true; m.pairDone = true; m.autofillAsk = true }

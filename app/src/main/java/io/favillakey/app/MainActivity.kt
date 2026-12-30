@@ -156,6 +156,8 @@ class MainActivity : ComponentActivity() {
         model.onRouteChanged = {
             model.scope.launch { NostrLink.close(); client.reload(); client.pushRoute() }
         }
+        // Sample run: the hand-over page, waiting for NOSTR over Bluetooth (firmware issue #180).
+        if (Demo.mode?.startsWith("to-nostr") == true) model.switchTo = 3
         setContent {
             FavillaTheme {
                 val strip = if (model.screen == Screen.Nostr) pageColour ?: Brand.c.bg else Brand.c.bg
