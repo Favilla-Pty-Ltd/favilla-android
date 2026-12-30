@@ -97,7 +97,7 @@ object AppChannel {
     /** Answers whose body is encrypted. */
     val encrypted = setOf(R_LOGIN, R_CTAP, R_LIST, R_OTP, R_API, R_HEALTH, R_GEN_PW, R_FIND, R_LIST_STATE, R_LIST_ANSWER, R_DUP_COUNT, R_DUP_GROUPS, SealedFolder.R_RESULT, SignerMint.R_RESULT)
     /** Requests whose body crosses encrypted, the command byte in the answer byte's place. */
-    val encryptedRequests = setOf(C_PW_SAVE, C_IMPORT_ITEM, C_PW_ALSO)
+    val encryptedRequests = setOf(C_PW_SAVE, C_IMPORT_ITEM, C_PW_ALSO, SignIn.C_ACCEPT)
     /** Requests whose 0xB1 answer comes back encrypted. */
     val encryptedAcks = setOf(C_ASSESS_ONE)
 

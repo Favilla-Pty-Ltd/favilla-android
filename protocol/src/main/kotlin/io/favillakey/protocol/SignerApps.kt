@@ -73,6 +73,9 @@ object SignerMint {
         return when (b.u8(0)) {
             0x00 -> if (b.size == 2 && b.u8(1) <= 1) Result.Asking(b.u8(1) == 1) else null
             0x01 -> {
+                // After BUNKER_ACCEPT (11jh, Sign in with Favilla) the bunker key alone follows: no secret,
+                // the request brought its own.
+                if (b.size == 33) return Result.Allowed(b.copyOfRange(1, 33).hex(), "")
                 if (b.size != 65) return null
                 val secret = String(b, 33, 32, Charsets.US_ASCII)
                 if (!secret.all { it in '0'..'9' || it in 'a'..'f' }) return null
@@ -106,7 +109,7 @@ object SignerMint {
             if (r.rsp == AppChannel.R_ERR) throw KeyFailure(Bunker.refusal(r.body.firstOrNull()?.toInt()?.and(0xFF) ?: 0xFF))
             when (val res = if (r.rsp == R_RESULT) parseResult(r.body) else null) {
                 is Result.Asking -> onAsking(res.shown)
-                is Result.Allowed -> return res
+                is Result.Allowed -> { if (res.secret.isEmpty()) throw KeyFailure("The KEY's answer couldn't be read. Try again."); return res }
                 is Result.Declined -> throw KeyFailure("Not added: DECLINE was pressed on the KEY, or the KEY locked.")
                 is Result.TimedOut -> throw KeyFailure("Not added: nobody pressed ENTER on the KEY in time.")
                 is Result.Nothing -> throw KeyFailure("The KEY has no answer waiting. Try again.")

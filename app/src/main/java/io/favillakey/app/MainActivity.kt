@@ -168,13 +168,15 @@ class MainActivity : ComponentActivity() {
         }
         // Sample run: the hand-over page, waiting for NOSTR over Bluetooth (firmware issue #180).
         if (Demo.mode?.startsWith("to-nostr") == true) model.switchTo = 3
+        // Sample runs of Sign in with Favilla (firmware issue #183).
+        Demo.mode?.takeIf { it.startsWith("signin-") }?.let { SignInRun.sample(it) }
         setContent {
             FavillaTheme {
                 val strip = if (model.screen == Screen.Nostr) pageColour ?: Brand.c.bg else Brand.c.bg
                 Box(Modifier.fillMaxSize().background(strip).safeDrawingPadding()) {
                     // The browser link's page is over whatever is on screen: a link from the
                     // phone's camera can arrive on any page (firmware issue #144).
-                    if (model.linkShown) BrowserLinkScreen(model) else when (model.screen) {
+                    if (SignInRun.shown) SignInScreen() else if (model.linkShown) BrowserLinkScreen(model) else when (model.screen) {
                         Screen.Home -> if (model.switchTo != 0) SwitchScreen(model) else HomeScreen(model)
                         Screen.Pair -> PairScreen(model)
                         Screen.Vault -> VaultScreen(model)
@@ -186,8 +188,9 @@ class MainActivity : ComponentActivity() {
                 // Asking to turn AutoFill on: the last page of pairing, and from the VAULT row (firmware issue #176).
                 if (model.autofillAsk) AutoFillAsk(onClose = { model.autofillAsk = false; if (model.screen == Screen.Pair) model.go(Screen.Vault) })
                 val inBitcoin = model.screen == Screen.Bitcoin && (BitcoinStore.open != null || BitcoinStore.adding || BitcoinStore.infoFor != null)
-                BackHandler(enabled = model.screen != Screen.Home || model.switchTo != 0 || model.open != null || model.adding || model.folderShown || model.backupShown || model.linkShown || model.browsersShown || inBitcoin) {
+                BackHandler(enabled = model.screen != Screen.Home || model.switchTo != 0 || model.open != null || model.adding || model.folderShown || model.backupShown || model.linkShown || model.browsersShown || inBitcoin || SignInRun.shown) {
                     when {
+                        SignInRun.shown -> SignInRun.close()
                         model.switchTo != 0 -> model.switchTo = 0
                         model.screen == Screen.Settings && model.settingsSub != null -> model.settingsBack()
                         model.folderShown -> model.closeFolder()
@@ -224,6 +227,8 @@ class MainActivity : ComponentActivity() {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val text = intent.dataString
         setIntent(Intent(this, MainActivity::class.java))
+        // Sign in with Favilla (firmware issue #183): https://favillakey.io/connect/#... Never logged.
+        if (text != null && (text.startsWith("https://favillakey.io/connect") || text.startsWith(io.favillakey.protocol.SignIn.SCHEME))) { SignInRun.take(text); return }
         model.linkFromOutside(text)
     }
 

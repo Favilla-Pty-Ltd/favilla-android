@@ -73,7 +73,7 @@ object Store : CounterStore {
 
     /** Everything the app holds for the KEY goes. Only on the owner's tap, or when the KEY this phone trusts says the pairing is gone. */
     fun forgetPairing() {
-        synchronized(lock) { prefs.edit().remove("creds").remove("ctr").remove("trusted").remove("pairId").remove("life").remove("signerApps").putBoolean("clientReset", true).commit() }
+        synchronized(lock) { prefs.edit().remove("creds").remove("ctr").remove("trusted").remove("pairId").remove("life").remove("signerApps").remove("signInRelays").putBoolean("clientReset", true).commit() }
     }
 
     // ---- the counter: strictly rising, written before it is used
@@ -184,6 +184,12 @@ object Store : CounterStore {
                 prefs.edit().putString("signerApps", Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()
             } catch (e: Exception) { }
         }
+
+    /** Apps signed in with "Sign in with Favilla" (firmware issue #183): each one's client key and the relays
+     *  its request named, so the relay service listens there too. Never a secret. */
+    var signInRelays: String
+        get() = prefs.getString("signInRelays", null) ?: ""
+        set(v) { prefs.edit().putString("signInRelays", v).apply() }
 
     /** After an app pairing the client enrols afresh with this KEY: its device pairing is cleared before its next load. */
     var clientReset: Boolean

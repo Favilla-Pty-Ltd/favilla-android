@@ -66,6 +66,15 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="favillakey.io" android:path="/link/" />
             </intent-filter>
+            <!-- Sign in with Favilla (firmware issue #183): https://favillakey.io/connect/ and nothing else. The
+                 request is after the "#", which never leaves the phone. Any page can open it: it gets the same
+                 page and the same ALLOW as a scanned code. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="favillakey.io" android:path="/connect/" />
+            </intent-filter>
             <!-- A file shared to Favilla from another app is sealed into the open folder. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

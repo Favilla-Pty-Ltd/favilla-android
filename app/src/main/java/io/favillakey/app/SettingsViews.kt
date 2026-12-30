@@ -262,6 +262,10 @@ private fun SignForOtherApps(m: AppModel) {
         BrandButton(if (on) "TURN OFF" else "TURN ON", filled = !on) { Signer.setOn(ctx, !on); on = Signer.on; note = null }
         Text(if (on) "On. In the other app, choose to sign in with a signer app and pick Favilla. Keep the KEY in NOSTR over Bluetooth, PIN in." else "Off. Other apps cannot see Favilla as a signer.",
             style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 10.dp))
+        if (on) {
+            Text("An app on another device, or one with a \"Sign in with Favilla\" button, shows a code. Scan it here.", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 16.dp, bottom = 10.dp))
+            BrandButton("SCAN AN APP'S CODE", filled = false) { SignInRun.openScan() }
+        }
         if (apps.isNotEmpty()) {
             Text("ALLOWED APPS", style = Brand.font(12, FontWeight.SemiBold, 1.2), color = c.grey, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp))
             for (a in apps) {

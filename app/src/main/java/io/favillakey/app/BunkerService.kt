@@ -57,13 +57,57 @@ import java.util.concurrent.TimeUnit
 class BunkerService : Service() {
     companion object {
         const val CHANNEL = "bunker"
+        private val http by lazy { OkHttpClient.Builder().pingInterval(30, TimeUnit.SECONDS).build() }
+        /** The relays to listen and publish on: the KEY's own, and those named by apps that signed in with
+         *  "Sign in with Favilla" (firmware issue #183), for as long as they are paired. */
+        fun relaysOf(i: Bunker.Info): List<String> = i.relays + io.favillakey.protocol.SignIn.extraRelays(Store.signInRelays, i.relays)
+        /** An app was just let in: ask the KEY for its keys again (the new app has its own) and listen again. */
+        fun refresh() { val s = live ?: return; s.scope.launch { s.reread() } }
+        /** Send each reply frame to every relay; count a frame as sent on its first OK. */
+        suspend fun publishTo(frames: List<String>, relays: List<String>): Int {
+            var sent = 0
+            for (frame in frames) if (publishOne(frame, relays)) sent++
+            return sent
+        }
+
+        private suspend fun publishOne(frame: String, relays: List<String>): Boolean {
+            val id = try { JSONArray(frame).optJSONObject(1)?.optString("id") } catch (e: Exception) { null } ?: return false
+            val ok = Channel<Boolean>(relays.size)
+            val wss = relays.map { url ->
+                http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(frame) }
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        val a = try { JSONArray(text) } catch (e: Exception) { return }
+                        if (a.optString(0) == "OK" && a.optString(1) == id) ok.trySend(a.optBoolean(2))
+                    }
+                    // A relay that cannot be reached answers "no" at once, so it does not hold the others up.
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { ok.trySend(false) }
+                })
+            }
+            return try {
+                withTimeoutOrNull(6000) {
+                    repeat(relays.size) { if (ok.receive()) return@withTimeoutOrNull true }
+                    false
+                } ?: false
+            } finally { wss.forEach { it.cancel() } }
+        }
+
+        override fun onDestroy() {
+            running = false
+            if (live === this) live = null
+            val old = sockets.toList()
+            sockets.clear()
+            old.forEach { it.cancel() }
+            scope.cancel()
+            super.onDestroy()
+        }
         @Volatile private var live: BunkerService? = null
         /** A reply the NIP-55 sheet collected from the KEY that was not its own: a relay client's, when this
          *  service is on. It is published as it would have been. */
         fun stray(message: String) {
             val s = live ?: return
-            val relays = s.info?.relays ?: return
-            s.scope.launch { s.publishAll(listOf(message), relays) }
+            val relays = s.info?.let { relaysOf(it) } ?: return
+            s.scope.launch { publishTo(listOf(message), relays) }
         }
         fun start(ctx: Context) {
             Store.bunkerOn = true
@@ -76,7 +120,6 @@ class BunkerService : Service() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val http = OkHttpClient.Builder().pingInterval(30, TimeUnit.SECONDS).build()
     /** Request ids already handed to the KEY, with when. Touched by the relays' threads and the serve loop. */
     private val seen = java.util.concurrent.ConcurrentHashMap<String, Long>()
     /** When each waiting request arrived, so one the KEY could not be reached for is not tried for ever. */
@@ -169,7 +212,7 @@ class BunkerService : Service() {
                 Bunker.serve(
                     reqs,
                     caller = { cmd, body -> ch.request(cmd, body, timeoutMs = 12_000) },
-                    publish = { msgs -> publishAll(msgs, i.relays) },
+                    publish = { msgs -> publishTo(msgs, relaysOf(i)) },
                     deadlineMs = System.currentTimeMillis() + 30_000,
                     seen = { ids -> val now = System.currentTimeMillis(); ids.forEach { seen[it] = now } },
                     log = { KeyClient.log("bunker: $it") },
@@ -183,6 +226,18 @@ class BunkerService : Service() {
             post("The KEY couldn't be reached; listening")
             retryLater(reqs)
         }
+    }
+
+    private suspend fun reread() {
+        try {
+            val fresh = KeyClient.session(this) { ch, _ ->
+                val a = ch.request(AppChannel.C_BUNKER_INFO, Bunker.infoWithKeys, timeoutMs = 6000)
+                if (a.rsp == AppChannel.R_BUNKER_INFO) Bunker.decodeInfo(a.body) else null
+            } ?: return
+            info = fresh
+            KeyClient.log("bunker: keys read again: ${fresh.all.size} key(s), ${relaysOf(fresh).size} relay(s); listening again")
+            connect(fresh)
+        } catch (e: Exception) { KeyClient.log("bunker: could not read the keys again: ${(e as? io.favillakey.protocol.KeyFailure)?.text ?: e.javaClass.simpleName}") }
     }
 
     /** Requests the KEY did not take (busy, locked, out of reach): tried again in 5 s, for a minute from arrival. */
@@ -202,18 +257,19 @@ class BunkerService : Service() {
         val old = sockets.toList()
         sockets.clear()
         old.forEach { it.cancel() }
-        listening = i.all
+        val relays = relaysOf(i)
+        listening = i.all + relays
         val since = System.currentTimeMillis() / 1000 - 10
         val authors = JSONArray(i.all)
         val filter = """{"kinds":[24133],"#p":${authors},"since":$since}"""
         val req = """["REQ","b",$filter]"""
-        for (url in i.relays) {
+        for (url in relays) {
             val ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(req) }
                 override fun onMessage(webSocket: WebSocket, text: String) { onRelay(text) }
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (!sockets.remove(webSocket)) return        // cancelled by us: listening again, or stopping
-                    KeyClient.log("bunker: a relay dropped (${t.javaClass.simpleName}); will reconnect"); reconnect(url, req, i.all)
+                    KeyClient.log("bunker: a relay dropped (${t.javaClass.simpleName}); will reconnect"); reconnect(url, req, i.all + relays)
                 }
             })
             sockets.add(ws)
@@ -242,44 +298,5 @@ class BunkerService : Service() {
         val id = ev.optString("id")
         if (id.isEmpty() || seen[id] != null || arrived.putIfAbsent(id, System.currentTimeMillis()) != null) return
         queue.trySend(id to ev.toString().toByteArray(Charsets.UTF_8))
-    }
-
-    /** Send each reply frame to every relay; count a frame as sent on its first OK. */
-    private suspend fun publishAll(frames: List<String>, relays: List<String>): Int {
-        var sent = 0
-        for (frame in frames) if (publishOne(frame, relays)) sent++
-        return sent
-    }
-
-    private suspend fun publishOne(frame: String, relays: List<String>): Boolean {
-        val id = try { JSONArray(frame).optJSONObject(1)?.optString("id") } catch (e: Exception) { null } ?: return false
-        val ok = Channel<Boolean>(relays.size)
-        val wss = relays.map { url ->
-            http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(frame) }
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    val a = try { JSONArray(text) } catch (e: Exception) { return }
-                    if (a.optString(0) == "OK" && a.optString(1) == id) ok.trySend(a.optBoolean(2))
-                }
-                // A relay that cannot be reached answers "no" at once, so it does not hold the others up.
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { ok.trySend(false) }
-            })
-        }
-        return try {
-            withTimeoutOrNull(6000) {
-                repeat(relays.size) { if (ok.receive()) return@withTimeoutOrNull true }
-                false
-            } ?: false
-        } finally { wss.forEach { it.cancel() } }
-    }
-
-    override fun onDestroy() {
-        running = false
-        if (live === this) live = null
-        val old = sockets.toList()
-        sockets.clear()
-        old.forEach { it.cancel() }
-        scope.cancel()
-        super.onDestroy()
     }
 }
