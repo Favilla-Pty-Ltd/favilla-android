@@ -168,7 +168,7 @@ class MainActivity : ComponentActivity() {
                         Screen.Vault -> VaultScreen(model)
                         Screen.Nostr -> NostrScreen(model, client)
                         Screen.Bitcoin -> BitcoinScreen(model)
-                        Screen.Settings -> SettingsScreen(model, providerOn = providerOn(), openProviderSettings = ::openProviderSettings)
+                        Screen.Settings -> SettingsScreen(model)
                     }
                 }
                 // Asking to turn AutoFill on: the last page of pairing, and from the VAULT row (firmware issue #176).
@@ -177,6 +177,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = model.screen != Screen.Home || model.switchTo != 0 || model.open != null || model.adding || model.folderShown || model.backupShown || model.linkShown || model.browsersShown || inBitcoin) {
                     when {
                         model.switchTo != 0 -> model.switchTo = 0
+                        model.screen == Screen.Settings && model.settingsSub != null -> model.settingsBack()
                         model.folderShown -> model.closeFolder()
                         model.backupShown -> model.backupShown = false
                         model.browsersShown -> model.browsersShown = false
@@ -363,6 +364,19 @@ fun SwitchScreen(m: AppModel) {
         if (here) { m.finishSwitch(); return@LaunchedEffect }
         while (true) { kotlinx.coroutines.delay(4000); m.peekLife() }
     }
+    // Over Bluetooth, waiting for NOSTR: is the KEY on Wi-Fi instead? Asked every few seconds while this page
+    // is up; after 8 s with no KEY the question is put anyway (firmware issue #180).
+    LaunchedEffect(target, m.route) {
+        if (Demo.mode != null) { m.wifiSeen = if (Demo.mode == "to-nostr-wifi") true else null; return@LaunchedEffect }
+        m.wifiSeen = null
+        if (target != 3 || m.route != "bluetooth") return@LaunchedEffect
+        val began = System.currentTimeMillis()
+        while (true) {
+            if (NostrLink.keyOnWifi()) m.wifiSeen = true
+            else if (m.wifiSeen != true && m.life != 3 && System.currentTimeMillis() - began > 8000) m.wifiSeen = false
+            kotlinx.coroutines.delay(4000)
+        }
+    }
     val steps = if (target == 2)
         listOf("Restart the KEY", "Choose VAULT", "Enter the VAULT PIN and leave it on its home screen")
     else if (Store.nostrRoute == "wifi")
@@ -390,6 +404,16 @@ fun SwitchScreen(m: AppModel) {
             Column {
                 Text("Waiting for the KEY in $name mode", style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
                 Text(if (!m.paired) "Pair your KEY first." else if (m.life in 1..4) "It says " + shortLife(m.life) + "." else "KEY not found yet.", style = Brand.small, color = c.grey)
+            }
+        }
+        // The KEY is on Wi-Fi, or may be: one line and one tap, never a trip to Settings (firmware issue #180).
+        val seen = m.wifiSeen
+        if (target == 3 && m.route == "bluetooth" && seen != null) {
+            Spacer(Modifier.height(18.dp))
+            val shape = RoundedCornerShape(14.dp)
+            Column(Modifier.fillMaxWidth().clip(shape).background(c.card).border(1.dp, if (seen) c.brass else c.line, shape).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (seen) io.favillakey.protocol.KeyMenu.Connection.ON_WIFI else io.favillakey.protocol.KeyMenu.Connection.MAYBE_WIFI, style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+                BrandButton(io.favillakey.protocol.KeyMenu.Connection.USE_WIFI, filled = seen) { m.useWifi() }
             }
         }
         Spacer(Modifier.height(20.dp))
@@ -468,123 +492,4 @@ fun NostrScreen(m: AppModel, client: NostrClient) {
     )
 }
 
-// ---- Settings
-
-@Composable
-fun SettingsScreen(m: AppModel, providerOn: Boolean, openProviderSettings: () -> Unit) {
-    val c = Brand.c
-    // Sample runs "settings-...-end" show the foot of the page.
-    val scroll = rememberScrollState(if (m.demo?.endsWith("-end") == true) Int.MAX_VALUE else 0)
-    Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
-        TopBar(right = {
-            Text("Done", style = Brand.font(15, FontWeight.SemiBold), color = c.brass,
-                modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, c.line, RoundedCornerShape(50)).clickable { m.go(Screen.Home) }.padding(horizontal = 16.dp, vertical = 12.dp))
-        })
-        Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SectionLabel("Your KEY", Modifier.padding(top = 14.dp))
-            Card {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Check the link to your KEY", style = Brand.font(17, FontWeight.SemiBold), color = c.ink, modifier = Modifier.weight(1f))
-                    Text(if (m.paired) "Paired" else "Not paired", style = Brand.small, color = if (m.paired) c.brass else c.grey)
-                }
-                Spacer(Modifier.height(14.dp))
-                if (m.paired) BrandButton(if (m.loading != null) "LOOKING" else "FIND MY KEY", filled = false, enabled = !m.busy) { m.findMyKey() }
-                else BrandButton("PAIR THE APP") { m.openPairing() }
-                Messages(m, Modifier.padding(top = 12.dp))
-                Text(
-                    "Passwords, passkeys, one-time codes and the account list go over the app's own locked channel. Other apps on this phone can't ask the KEY for anything.",
-                    style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 14.dp),
-                )
-                if (m.paired) Text("Forget the app's pairing", style = Brand.font(15), color = c.danger, modifier = Modifier.padding(top = 18.dp).clickable { m.forgetPairing() })
-            }
-            SectionLabel("Sign-ins in other apps", Modifier.padding(top = 10.dp))
-            Card {
-                val ctx = androidx.compose.ui.platform.LocalContext.current
-                val on = try { ctx.getSystemService(android.view.autofill.AutofillManager::class.java)?.hasEnabledAutofillServices() == true } catch (e: Exception) { false }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Fill passwords and passkeys", style = Brand.font(17, FontWeight.SemiBold), color = c.ink, modifier = Modifier.weight(1f))
-                    Text(if (on) "On" else "Off", style = Brand.small, color = if (on) c.brass else c.grey)
-                }
-                Text(
-                    "Choose Favilla KEY as this phone's service for passwords, passkeys and autofill. A sign-in box then offers Favilla KEY, and a press on the KEY fills it. In Chrome, also turn on Settings > Autofill services > Autofill using another service.",
-                    style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp, bottom = 14.dp),
-                )
-                BrandButton(if (on) "OPEN THE PHONE'S SETTING" else "CHOOSE FAVILLA KEY", filled = !on) {
-                    try {
-                        ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, android.net.Uri.parse("package:" + ctx.packageName)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                    } catch (e: Exception) {
-                        try { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e2: Exception) { }
-                    }
-                }
-            }
-            SectionLabel("Mode", Modifier.padding(top = 10.dp))
-            Card(padding = 0.dp) {
-                ListRow("Home", "Choose VAULT or NOSTR") { m.go(Screen.Home) }
-                Hairline()
-                ListRow("Go to NOSTR", if (m.life == 1 || m.life == 2) "Your KEY is in VAULT mode now" else "Notes, messages and secure chat") { m.openDoor(3) }
-                Hairline()
-                ListRow("Go to VAULT", if (m.life == 3) "Your KEY is in NOSTR mode now" else "Accounts on your KEY") { m.openDoor(2) }
-            }
-            SectionLabel("Nostr client", Modifier.padding(top = 10.dp))
-            Card {
-                Text("How this phone reaches the KEY", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
-                Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip("Bluetooth", null, m.route == "bluetooth") { m.chooseRoute("bluetooth") }
-                    FilterChip("Wi-Fi", null, m.route == "wifi") { m.chooseRoute("wifi") }
-                }
-                Text(
-                    if (m.route == "bluetooth") "The KEY in its NOSTR Bluetooth mode (on the KEY: Settings > Network > Change mode > Bluetooth), over the app's locked channel. The app must be paired."
-                    else "The KEY in its NOSTR mode on the same Wi-Fi as this phone. Connect in the client, or enter the KEY's address here.",
-                    style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp),
-                )
-                if (m.route == "wifi") {
-                    Spacer(Modifier.height(12.dp))
-                    Field("KEY address", m.wifiHost, { m.changeWifi(it) }, hint = "192.168.1.20")
-                } else {
-                    Text("Link: " + NostrLink.state, style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 8.dp))
-                }
-            }
-            if (Parked.SIGN_FOR_OTHER_APPS) SectionLabel("Sign for other apps", Modifier.padding(top = 10.dp))
-            if (Parked.SIGN_FOR_OTHER_APPS) Card {
-                val bunkerCtx = androidx.compose.ui.platform.LocalContext.current
-                var bunker by remember { mutableStateOf(Store.bunkerOn) }
-                Text("The bunker (NIP-46)", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
-                Text(
-                    "Other Nostr apps can ask your KEY to sign, through a relay. This phone carries the request to the KEY, which approves and signs in its NOSTR door; the phone never holds your Nostr key. It runs as a background service and holds the KEY's Bluetooth link while it is on.",
-                    style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp, bottom = 14.dp),
-                )
-                BrandButton(if (bunker) "TURN OFF" else "TURN ON", filled = !bunker) {
-                    if (bunker) { BunkerService.stop(bunkerCtx); bunker = false }
-                    else { BunkerService.start(bunkerCtx); bunker = true }
-                }
-                Text(if (bunker) "On. Keep the KEY in NOSTR Bluetooth mode and nearby." else "Off.", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 10.dp))
-                Text("Not run against a KEY yet. The KEY's Bluetooth wake nudge and background push aren't wired, so it serves requests while the app has been open.", style = Brand.small, color = c.faint, modifier = Modifier.padding(top = 8.dp))
-            }
-            SectionLabel("Vault backup", Modifier.padding(top = 10.dp))
-            Card(padding = 0.dp) {
-                // Firmware issue #131: one row that says where it went, and goes there.
-                ListRow("Vault backup", "Backup and restore are in VAULT mode") { m.openBackup() }
-            }
-            SectionLabel("Passwords and passkeys", Modifier.padding(top = 10.dp))
-            Card(padding = 0.dp) {
-                ListRow(
-                    if (providerOn) "Favilla is on for sign-ins" else "Turn on Favilla for sign-ins",
-                    "Phone Settings > Passwords, passkeys and accounts > Favilla KEY",
-                    onClick = openProviderSettings,
-                )
-            }
-            SectionLabel("Diagnostics", Modifier.padding(top = 10.dp))
-            Card {
-                Text("Bluetooth log", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
-                val lines = synchronized(KeyClient.logLines) { KeyClient.logLines.toList().takeLast(14) }
-                Text(if (lines.isEmpty()) "Nothing yet. The log holds timings and statuses, never a password." else lines.joinToString("\n"),
-                    style = Brand.font(12), color = c.grey, modifier = Modifier.padding(top = 8.dp))
-            }
-            SectionLabel("About", Modifier.padding(top = 10.dp))
-            Card(padding = 0.dp) {
-                ListRow("Privacy policy", AppModel.PRIVACY_SHOWN) { m.openPrivacy() }
-            }
-            Text("Favilla for Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = Brand.small, color = c.faint, modifier = Modifier.padding(vertical = 18.dp))
-        }
-    }
-}
+// ---- Settings: SettingsViews.kt (firmware issue #180)

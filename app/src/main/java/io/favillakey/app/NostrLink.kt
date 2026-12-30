@@ -119,6 +119,23 @@ object NostrLink {
 
     // ---- Wi-Fi
 
+    /** Is the KEY answering on Wi-Fi at the address the client last used? Asked only on the hand-over
+     *  page, over Bluetooth, while the KEY is not found; only a local address, and only the KEY's own
+     *  heartbeat counts (firmware issue #180). */
+    suspend fun keyOnWifi(): Boolean = withContext(Dispatchers.IO) {
+        val host = ApiWire.wifiTarget("localhost", Store.wifiHost) ?: return@withContext false
+        if (!ApiWire.isLocal(host)) return@withContext false
+        try {
+            val c = URL("http://$host/api/link").openConnection() as HttpURLConnection
+            try {
+                c.requestMethod = "GET"; c.connectTimeout = 2500; c.readTimeout = 2500; c.useCaches = false; c.instanceFollowRedirects = false
+                val status = c.responseCode
+                val body = (if (status >= 400) c.errorStream else c.inputStream)?.use { s -> val b = ByteArray(400); val n = s.read(b); if (n <= 0) "" else if (s.read() >= 0) " ".repeat(400) else String(b, 0, n) } ?: ""
+                io.favillakey.protocol.KeyMenu.Connection.isKey(status, body)
+            } finally { c.disconnect() }
+        } catch (e: Exception) { false }
+    }
+
     private suspend fun wifi(r: ApiRequest): ApiResponse = withContext(Dispatchers.IO) {
         val host = ApiWire.wifiTarget(r.host, Store.wifiHost) ?: throw KeyFailure("No KEY address yet: connect to the KEY in the client, or enter its address in Favilla > Settings.")
         if (r.method != "GET" && r.method != "POST") throw KeyFailure("not a GET or POST")

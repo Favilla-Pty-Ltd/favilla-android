@@ -133,7 +133,10 @@ object Store : CounterStore {
         set(v) { prefs.edit().putString("pairedBrowsers", v).apply() }
 
     var nostrRoute: String
-        get() = prefs.getString("nostrRoute", null) ?: "wifi"
+        // Bluetooth unless the owner chose Wi-Fi (firmware issue #180; before that nothing chosen meant Wi-Fi).
+        // A choice the owner made is the stored value, so it is kept across updates. A saved Wi-Fi address
+        // is not a choice.
+        get() = prefs.getString("nostrRoute", null) ?: "bluetooth"
         set(v) { prefs.edit().putString("nostrRoute", v).apply() }
 
     /** The KEY's address on the local network, for the Wi-Fi route. */

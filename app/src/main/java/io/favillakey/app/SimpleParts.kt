@@ -127,6 +127,12 @@ fun menuDrawable(name: String): Int = when (name) {
     "bolt" -> R.drawable.menu_bolt
     "clock" -> R.drawable.menu_clock
     "search" -> R.drawable.menu_search
+    // The Settings page (firmware issue #180).
+    "out" -> R.drawable.menu_out
+    "wifi" -> R.drawable.menu_wifi
+    "wrench" -> R.drawable.menu_wrench
+    "privacy" -> R.drawable.menu_privacy
+    "grid" -> R.drawable.menu_grid
     "shield" -> R.drawable.menu_shield
     "checkcircle" -> R.drawable.menu_checkcircle
     "monitor" -> R.drawable.menu_monitor

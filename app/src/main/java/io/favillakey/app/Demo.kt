@@ -38,6 +38,8 @@ object Demo {
         m.loaded = true
         when {
             name.startsWith("home") || name.startsWith("unpaired") -> m.screen = Screen.Home
+            // The hand-over page, waiting for NOSTR over Bluetooth with the KEY on Wi-Fi (firmware issue #180).
+            name.startsWith("to-nostr") -> { m.life = 2; m.switchTo = 3; m.screen = Screen.Home }
             name.startsWith("pair") -> {
                 m.screen = Screen.Pair
                 if (name == "pair-autofill") { m.paired = true; m.pairDone = true; m.autofillAsk = true }
@@ -80,7 +82,14 @@ object Demo {
             }
             name.startsWith("nostr") -> m.screen = Screen.Nostr
             name.startsWith("btc") -> { BitcoinStore.loadDemo(name); m.screen = Screen.Bitcoin }
-            name.startsWith("settings") -> m.screen = Screen.Settings
+            name.startsWith("settings") -> {
+                m.screen = Screen.Settings
+                // The simpler Settings (firmware issue #180): a new owner, Your KEY, Troubleshooting.
+                if (name == "settings-new") m.paired = false
+                if (name == "settings-key") m.settingsSub = "key"
+                if (name == "settings-help") m.settingsSub = "trouble"
+                if (name == "settings-autofill") m.settingsSub = "autofill"
+            }
         }
     }
 }

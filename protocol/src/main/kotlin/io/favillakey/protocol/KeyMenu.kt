@@ -156,6 +156,55 @@ object KeyMenu {
         Row.Watch -> if (guided) "Bitcoin > Wallets > Single-sig > Watch-only key" else "Bitcoin > Wallets > Single-sig > Export watch-only"
     }
 
+    // ---- Settings (firmware issue #180). = KeyMenu.Settings in the iPhone app.
+
+    object Settings {
+        const val TITLE = "Settings"
+        const val DONE = "Done"
+        const val KEY_NAME = "Favilla KEY"
+        const val PAIRED = "Paired with this phone"
+        const val NO_KEY = "No KEY yet"
+        const val NO_KEY_LINE = "Pair one to get started"
+        const val PAIR = "PAIR MY KEY"
+        const val PASSWORDS = "PASSWORDS"; const val NOSTR = "NOSTR"; const val HELP = "HELP"
+        const val AUTOFILL = "AutoFill"; const val BACKUP = "Vault backup"; const val COMPUTERS = "Computers"
+        const val CONNECTION = "Connection"; const val CONNECT_APPS = "Connect apps"; const val RING = "Ring for calls"
+        const val GUIDE = "Setup guide"; const val TROUBLESHOOTING = "Troubleshooting"; const val PRIVACY = "Privacy policy"
+        const val GUIDE_URL = "https://favillakey.io/start/"
+        const val ON = "On"; const val OFF = "Off"; const val TURN_ON = "Turn on"; const val NEVER = "Never"; const val NONE = "None"
+        fun computers(n: Int): String = if (n <= 0) NONE else "$n"
+        const val YOUR_KEY = "Your KEY"
+        const val FIND = "Find my KEY"; const val SWITCH_MODE = "Switch mode"
+        const val LOCKED_LINK = "Everything goes over the app's own locked link. Other apps on this phone can't ask your KEY for anything."
+        const val FORGET = "Forget this KEY"
+        const val FORGET_LINE = "Your logins stay on the KEY. You can pair it again any time."
+        const val FORGET_ASK = "Forget this KEY?"
+        const val FORGET_ASK_LINE = "This phone will no longer reach your KEY until you pair it again."
+        const val FORGET_AGAIN = "Tap again to forget"
+        const val TROUBLE_LINE = "If something isn't working, send these to support. They never hold a password or a message."
+        const val LOGS = "LOGS"
+        const val LAST_SIGN_IN = "Last sign-in"; const val BLUETOOTH_LOG = "Bluetooth"; const val APPS_LOG = "Connect apps and calls"; const val CHAT_LOG = "Secure chat"
+        const val COPY_ALL = "COPY ALL LOGS"; const val COPIED = "COPIED"; const val EMAIL = "EMAIL SUPPORT"
+        const val SUPPORT = "support@favillakey.io"
+        const val EMAIL_LINE = "The logs are not put in the email. To send them, copy them first and paste them in."
+        const val EMAIL_SUBJECT = "Favilla app: help"
+    }
+
+    // ---- the connection to the KEY for NOSTR (firmware issue #180). = KeyMenu.Connection in the iPhone app.
+
+    object Connection {
+        const val BLUETOOTH = "Bluetooth"
+        const val WIFI = "Wi-Fi"
+        /** The KEY answered on the local network. */
+        const val ON_WIFI = "Your KEY is on Wi-Fi."
+        /** Not found over Bluetooth, and the app cannot tell where it is. */
+        const val MAYBE_WIFI = "Not found over Bluetooth. Is your KEY on Wi-Fi?"
+        const val USE_WIFI = "USE WI-FI"
+        /** The answer of the KEY's own heartbeat (`/api/link`): only that counts as the KEY. */
+        fun isKey(status: Int, body: String): Boolean =
+            status == 200 && body.length < 400 && body.contains("\"ok\":true") && body.contains("\"unlocked\":")
+    }
+
     // ---- bringing passwords over from another app (firmware issue #177). = KeyMenu.Import in the iPhone app.
 
     object Import {

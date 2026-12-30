@@ -1,6 +1,7 @@
 package io.favillakey.protocol
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -135,5 +136,35 @@ class KeyMenuTest {
         assertEquals(listOf("Password boxes", "Passkeys", "Chrome"), A.items(true).map { it.first })
         assertEquals(listOf("In apps and browsers", "Sign in without a password", "Autofill using another service"), A.items(true).map { it.second })
         assertEquals(listOf("Passwords and passkeys"), A.items(false).map { it.first })
+    }
+
+    /** The connection (firmware issue #180): the same words as the iPhone app's, and what counts as the KEY on Wi-Fi. */
+    @Test fun theConnection() {
+        val C = KeyMenu.Connection
+        assertEquals("Bluetooth", C.BLUETOOTH); assertEquals("Wi-Fi", C.WIFI)
+        assertEquals("Your KEY is on Wi-Fi.", C.ON_WIFI); assertEquals("Not found over Bluetooth. Is your KEY on Wi-Fi?", C.MAYBE_WIFI); assertEquals("USE WI-FI", C.USE_WIFI)
+        assertTrue(C.isKey(200, "{\"ok\":true,\"unlocked\":false}")); assertTrue(C.isKey(200, "{\"ok\":true,\"unlocked\":true,\"x\":1}"))
+        assertFalse(C.isKey(404, "{\"ok\":true,\"unlocked\":false}")); assertFalse(C.isKey(200, "<html>router</html>")); assertFalse(C.isKey(200, "{\"ok\":true}"))
+        assertFalse(C.isKey(200, "{\"ok\":true,\"unlocked\":false}" + " ".repeat(400)))
+    }
+
+    /** Settings (firmware issue #180): the same words as the iPhone app's. */
+    @Test fun theSettingsPage() {
+        val S = KeyMenu.Settings
+        assertEquals(listOf("Settings", "Done", "Favilla KEY", "Paired with this phone", "No KEY yet", "Pair one to get started", "PAIR MY KEY"), listOf(S.TITLE, S.DONE, S.KEY_NAME, S.PAIRED, S.NO_KEY, S.NO_KEY_LINE, S.PAIR))
+        assertEquals(listOf("PASSWORDS", "NOSTR", "HELP"), listOf(S.PASSWORDS, S.NOSTR, S.HELP))
+        assertEquals(listOf("AutoFill", "Vault backup", "Computers", "Connection", "Connect apps", "Ring for calls", "Setup guide", "Troubleshooting", "Privacy policy"),
+            listOf(S.AUTOFILL, S.BACKUP, S.COMPUTERS, S.CONNECTION, S.CONNECT_APPS, S.RING, S.GUIDE, S.TROUBLESHOOTING, S.PRIVACY))
+        assertEquals("https://favillakey.io/start/", S.GUIDE_URL)
+        assertEquals(listOf("On", "Off", "Turn on", "Never", "None"), listOf(S.ON, S.OFF, S.TURN_ON, S.NEVER, S.NONE))
+        assertEquals("None", S.computers(0)); assertEquals("2", S.computers(2))
+        assertEquals(listOf("Your KEY", "Find my KEY", "Switch mode"), listOf(S.YOUR_KEY, S.FIND, S.SWITCH_MODE))
+        assertEquals("Everything goes over the app's own locked link. Other apps on this phone can't ask your KEY for anything.", S.LOCKED_LINK)
+        assertEquals(listOf("Forget this KEY", "Your logins stay on the KEY. You can pair it again any time.", "Forget this KEY?", "This phone will no longer reach your KEY until you pair it again.", "Tap again to forget"),
+            listOf(S.FORGET, S.FORGET_LINE, S.FORGET_ASK, S.FORGET_ASK_LINE, S.FORGET_AGAIN))
+        assertEquals("If something isn't working, send these to support. They never hold a password or a message.", S.TROUBLE_LINE)
+        assertEquals(listOf("LOGS", "Last sign-in", "Bluetooth", "Connect apps and calls", "Secure chat"), listOf(S.LOGS, S.LAST_SIGN_IN, S.BLUETOOTH_LOG, S.APPS_LOG, S.CHAT_LOG))
+        assertEquals(listOf("COPY ALL LOGS", "COPIED", "EMAIL SUPPORT", "support@favillakey.io", "Favilla app: help"), listOf(S.COPY_ALL, S.COPIED, S.EMAIL, S.SUPPORT, S.EMAIL_SUBJECT))
+        assertEquals("The logs are not put in the email. To send them, copy them first and paste them in.", S.EMAIL_LINE)
     }
 }

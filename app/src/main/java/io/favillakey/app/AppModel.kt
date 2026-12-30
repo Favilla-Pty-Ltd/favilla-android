@@ -66,7 +66,7 @@ class AppModel(private val ctx: Context) {
     private var job: Job? = null
 
     // The Nostr client's route
-    var route by mutableStateOf("wifi")
+    var route by mutableStateOf("bluetooth")
     var wifiHost by mutableStateOf("")
     var onRouteChanged: () -> Unit = {}
     fun chooseRoute(r: String) { if (r == route) return; Store.nostrRoute = r; route = r; onRouteChanged() }
@@ -109,6 +109,29 @@ class AppModel(private val ctx: Context) {
     var changing by mutableStateOf(false)
     /** The page under a login's page that is open (firmware issue #167): "change", "code", "websites", "edit", or null. */
     var loginSub by mutableStateOf<String?>(null)
+    /** The page under Settings that is up (firmware issue #180): null the Settings page itself, else
+     *  "key", "autofill", "connection", "trouble" or "log" (under "trouble"). */
+    var settingsSub by mutableStateOf<String?>(null)
+    fun settingsBack() { error = null; notice = null; settingsSub = if (settingsSub == "log") "trouble" else null }
+    fun openGuide() = openSite(io.favillakey.protocol.KeyMenu.Settings.GUIDE_URL)
+    /** Every log in one text. This app keeps one: timings and statuses, never a password or a message. */
+    fun allLogs(): String {
+        val lines = synchronized(KeyClient.logLines) { KeyClient.logLines.toList() }
+        return "Favilla ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), Android ${android.os.Build.VERSION.RELEASE}\n\n== " +
+            io.favillakey.protocol.KeyMenu.Settings.BLUETOOTH_LOG + " ==\n" + (if (lines.isEmpty()) "(nothing yet)" else lines.joinToString("\n"))
+    }
+    fun copyAllLogs() = copy(allLogs())
+    /** The mail to support: the address, a subject and the app's version. The logs are not in it. False: no mail app. */
+    fun emailSupport(): Boolean = try {
+        val S = io.favillakey.protocol.KeyMenu.Settings
+        val i = android.content.Intent(android.content.Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:")).apply {
+            putExtra(android.content.Intent.EXTRA_EMAIL, arrayOf(S.SUPPORT))
+            putExtra(android.content.Intent.EXTRA_SUBJECT, S.EMAIL_SUBJECT)
+            putExtra(android.content.Intent.EXTRA_TEXT, "\n\nFavilla ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), Android ${android.os.Build.VERSION.RELEASE}")
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        ctx.startActivity(i); true
+    } catch (e: Exception) { false }
     var opening by mutableStateOf(false)
 
     // The browser link (firmware issue #136, 21 Dec 2026): sign up, change a password or sign in on a computer
@@ -783,6 +806,8 @@ class AppModel(private val ctx: Context) {
                 // The last page of pairing: ask to turn AutoFill on, if any of it is off (firmware issue #176).
                 AutoFillState.refresh(ctx)
                 if (AutoFillState.toAsk) autofillAsk = true
+                // A new pairing sets Bluetooth, whatever was there before (firmware issue #180).
+                chooseRoute("bluetooth")
             } catch (e: KeyFailure) {
                 pairError = e.text; pairStep = null; pairCode = null
             } catch (e: Exception) {
@@ -801,6 +826,7 @@ class AppModel(private val ctx: Context) {
 
     fun go(s: Screen) {
         error = null; notice = null
+        if (s != Screen.Settings) settingsSub = null
         if (s != Screen.Pair) stopSearch()
         switchTo = 0
         screen = s
@@ -835,6 +861,12 @@ class AppModel(private val ctx: Context) {
         switchTo = 0
         when (t) { 2 -> go(Screen.Vault); 3 -> go(Screen.Nostr); else -> {} }
     }
+
+    /** The hand-over page, over Bluetooth, waiting for NOSTR (firmware issue #180): null nothing to say,
+     *  true the KEY answered on Wi-Fi, false not found over Bluetooth for a while. */
+    var wifiSeen by mutableStateOf<Boolean?>(null)
+    /** One tap on that page: use Wi-Fi, and open the client. */
+    fun useWifi() { wifiSeen = null; chooseRoute("wifi"); if (switchTo == 3) finishSwitch() else go(Screen.Nostr) }
 
     private var peeking = false
     /** A quiet read of the KEY's mode (HELLO), to move the hand-over page on. */
