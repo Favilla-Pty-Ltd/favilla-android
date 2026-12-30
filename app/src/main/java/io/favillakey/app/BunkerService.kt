@@ -91,16 +91,6 @@ class BunkerService : Service() {
                 } ?: false
             } finally { wss.forEach { it.cancel() } }
         }
-
-        override fun onDestroy() {
-            running = false
-            if (live === this) live = null
-            val old = sockets.toList()
-            sockets.clear()
-            old.forEach { it.cancel() }
-            scope.cancel()
-            super.onDestroy()
-        }
         @Volatile private var live: BunkerService? = null
         /** A reply the NIP-55 sheet collected from the KEY that was not its own: a relay client's, when this
          *  service is on. It is published as it would have been. */
@@ -298,5 +288,15 @@ class BunkerService : Service() {
         val id = ev.optString("id")
         if (id.isEmpty() || seen[id] != null || arrived.putIfAbsent(id, System.currentTimeMillis()) != null) return
         queue.trySend(id to ev.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    override fun onDestroy() {
+        running = false
+        if (live === this) live = null
+        val old = sockets.toList()
+        sockets.clear()
+        old.forEach { it.cancel() }
+        scope.cancel()
+        super.onDestroy()
     }
 }
