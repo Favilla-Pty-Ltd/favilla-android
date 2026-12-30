@@ -94,7 +94,16 @@ class NostrSignActivity : ComponentActivity() {
         if (demo != null) sample(demo) else {
             who = Signer.caller(this)
             who?.let { appPkg = it.pkg; appName = Signer.nameOf(this, it.pkg) }
-            read(intent)?.let { queue.addLast(it) }
+            val first = read(intent)
+            // What is not built yet (encrypt, decrypt, zap events) is answered at once as refused, with no
+            // sheet: an app asks for these many times over in the background, and a page for each would
+            // bury it. The app is told "rejected", as NIP-55 writes a refusal; nothing is guessed at.
+            if (first != null && first.type in Nip55.later) {
+                KeyClient.log("signer: ${who?.pkg ?: "no caller"} ${first.type}: not built yet, refused")
+                finishRejected(first)
+                return
+            }
+            first?.let { queue.addLast(it) }
             if (queue.isEmpty()) fail("The app's request couldn't be read.")
             else if (!BleLink.allowed(this)) askBluetooth.launch(arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT))
             else run()
@@ -106,7 +115,9 @@ class NostrSignActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (done) return
-        read(intent)?.let { queue.addLast(it) }
+        val r = read(intent) ?: return
+        if (r.type in Nip55.later) { KeyClient.log("signer: ${who?.pkg ?: "no caller"} ${r.type}: not built yet, left out"); return }
+        queue.addLast(r)
         if (job?.isActive != true && phase != Phase.Failed) run()
     }
 
