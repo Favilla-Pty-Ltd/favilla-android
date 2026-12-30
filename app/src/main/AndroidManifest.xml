@@ -96,6 +96,15 @@
             </intent-filter>
         </activity>
 
+        <!-- The background way in for apps already allowed (NIP-55's content resolver): one authority a
+             request type. DISABLED here, enabled with the sheet above by the owner's switch. The caller is
+             the package Android names for the call and its certificate; an unknown caller gets nothing. -->
+        <provider
+            android:name=".NostrSignProvider"
+            android:authorities="${applicationId}.GET_PUBLIC_KEY;${applicationId}.SIGN_EVENT;${applicationId}.NIP04_ENCRYPT;${applicationId}.NIP04_DECRYPT;${applicationId}.NIP44_ENCRYPT;${applicationId}.NIP44_DECRYPT;${applicationId}.DECRYPT_ZAP_EVENT"
+            android:enabled="false"
+            android:exported="true" />
+
         <!-- The bunker: signs for other Nostr apps while it is on. -->
         <service
             android:name=".BunkerService"

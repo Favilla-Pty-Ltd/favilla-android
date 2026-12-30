@@ -121,6 +121,7 @@ jobs:
           fi
           # Other apps reach the NIP-55 sheet only after the owner turns it on: it is disabled in the manifest.
           $BT/aapt2 dump xmltree --file AndroidManifest.xml "$apk" > tree.txt
+          grep -A 12 "NostrSignProvider" tree.txt | grep -q "android:enabled(0x0101000e)=false" || { echo "::error::the NIP-55 content provider is not disabled in the release APK's manifest"; grep -B 4 -A 14 "NostrSignProvider" tree.txt; exit 1; }
           grep -A 12 "NostrSignActivity" tree.txt | grep -q "android:enabled(0x0101000e)=false" || { echo "::error::the NIP-55 sheet is not disabled in the release APK's manifest"; grep -B 4 -A 14 "NostrSignActivity" tree.txt; exit 1; }
           mkdir -p release
           cp "$apk" "release/favilla-android-${GITHUB_RUN_NUMBER}-release-unsigned.apk"

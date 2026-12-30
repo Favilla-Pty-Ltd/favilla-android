@@ -3,6 +3,7 @@
 // sends and answers as the KEY's firmware does. Not run against a KEY.
 package io.favillakey.protocol
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -261,6 +262,68 @@ class SignerAppsTest {
         assertTrue(ev.signatureHolds); assertEquals(u.content, ev.content)
         // the connect carried the secret inside the sealed part only
         assertFalse(sent.any { it.contains(secret) })
+    }
+
+    // ---- several requests in flight (the content providers)
+
+    @Test fun theBusGivesEachReplyToItsOwnRequest() = runBlocking {
+        val sent = java.util.Collections.synchronizedList(ArrayList<String>())
+        val strays = java.util.Collections.synchronizedList(ArrayList<String>())
+        val foreign = "[\"EVENT\"," + LinkEvent.signed(ownerSecret, 1, 24133, listOf(listOf("p", owner)), "x", aux)!!.json + "]"
+        var polls = 0
+        val bus = Nip46Bus({ cmd, body ->
+            if (cmd == AppChannel.C_NIP46) { sent.add(String(body)); ack(0xB9, replies(true, emptyList())) }
+            else if (sent.size < 2) ack(0xB9, replies(true, emptyList()))
+            else when (++polls) {
+                // the answers come back in the other order, with another client's reply between them
+                1 -> ack(0xB9, replies(true, listOf(keyAnswers(sent[1]), foreign)))
+                else -> ack(0xB9, replies(false, if (polls == 2) listOf(keyAnswers(sent[0])) else emptyList()))
+            }
+        }, this, { strays.add(it) }, pollMs = 5)
+        val a = async { bus.call(clientSecret, bunkerKey, "a", "get_public_key", emptyList(), 1_800_000_000, nonce, aux, 4000) }
+        kotlinx.coroutines.delay(20)
+        val b = async { bus.call(clientSecret, bunkerKey, "b", "nip17_unwrap", listOf("x"), 1_800_000_000, nonce, aux, 4000) }
+        assertEquals(Nip46Client.Reply("a", owner, null), a.await())
+        assertEquals(Nip46Client.Reply("b", null, "no"), b.await())
+        assertEquals(listOf(foreign), strays)
+        assertEquals(0, bus.waiting)
+    }
+
+    private fun busFails(timeout: Long = 3000, answers: (Int, Int) -> AppChannel.Answer): Exception? = runBlocking {
+        var n = 0
+        val bus = Nip46Bus({ cmd, _ -> answers(cmd, n++) }, this, pollMs = 5)
+        try { bus.call(clientSecret, bunkerKey, "x", "sign_event", listOf("{}"), 1_800_000_000, nonce, aux, timeout); null } catch (e: KeyFailure) { e }
+    }
+
+    @Test fun theBusTellsAKeyThatIsAwayFromARequestThatFailed() {
+        assertTrue(busFails { _, _ -> ack(0xBF, byteArrayOf(0x05)) } is KeyAway)                    // locked
+        assertTrue(busFails { _, _ -> ack(0xBF, byteArrayOf(0x04)) } is KeyAway)                    // another mode
+        // locked while a request waits: the poll says so, and the request ends as away
+        assertTrue(busFails { cmd, _ -> if (cmd == AppChannel.C_NIP46) ack(0xB9, replies(true, emptyList())) else ack(0xBF, byteArrayOf(0x05)) } is KeyAway)
+        // never answered: this request's failure, not the KEY being away
+        val late = busFails(timeout = 150) { _, _ -> ack(0xB9, replies(true, emptyList())) }
+        assertTrue(late != null && late !is KeyAway && late.message!!.contains("in time"))
+        // dropped by the KEY
+        val req = Nip46Client.request(clientSecret, bunkerKey, "x", "sign_event", listOf("{}"), 1_800_000_000, nonce, aux)!!
+        val drop = busFails { _, _ -> ack(0xB9, replies(false, emptyList(), listOf(req.id.take(16) to 5))) }
+        assertTrue(drop != null && drop !is KeyAway && drop.message!!.contains("limiting"))
+    }
+
+    @Test fun theBusSendsAgainWhenTheKeyIsBusy() = runBlocking {
+        val cmds = ArrayList<Int>()
+        var sent = ""
+        val bus = Nip46Bus({ cmd, body ->
+            cmds.add(cmd)
+            if (cmd == AppChannel.C_NIP46) { if (cmds.size == 1) ack(0xBF, byteArrayOf(0x06)) else { sent = String(body); ack(0xB9, replies(true, emptyList())) } }
+            else ack(0xB9, replies(false, listOf(keyAnswers(sent))))
+        }, this, pollMs = 5)
+        assertEquals(owner, bus.call(clientSecret, bunkerKey, "g", "get_public_key", emptyList(), 1_800_000_000, nonce, aux, 6000).result)
+        assertEquals(listOf(0x3B, 0x3B, 0x3C), cmds)
+    }
+
+    @Test fun whatAnAppSignsByItself() {
+        for (k in listOf(1, 7, 6, 0, 3, 9734)) assertFalse(Nip55.asksByItself(k))
+        for (k in listOf(22242, 24242, 27235, 10002, 31234, 30078)) assertTrue(Nip55.asksByItself(k))
     }
 
     // ---- NIP-55: who asked, and whether to go on

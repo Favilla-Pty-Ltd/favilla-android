@@ -22,6 +22,7 @@
 package io.favillakey.protocol
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
@@ -256,6 +257,92 @@ object Nip46Client {
     }
 }
 
+// MARK: - Many requests at once: one poller, each reply to the request it answers
+
+/** The KEY cannot take this now: out of reach, locked, or in another mode. Told apart from a refusal of
+ *  one request, so the phone can stop asking for a short while. */
+class KeyAway(text: String) : KeyFailure(text)
+
+/** Several NIP-46 requests in flight over one link (the content providers, firmware issue #181): each is
+ *  sent with 0x3B, one poller asks 0x3C while any waits, and every reply goes to the request whose id it
+ *  carries. A reply for nobody here (another client's, when the relay bunker runs too) goes to `stray`. */
+class Nip46Bus(
+    private val caller: suspend (Int, ByteArray) -> AppChannel.Answer,
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    private val stray: (String) -> Unit = {},
+    private val pollMs: Long = 300,
+) {
+    private class Waiter(val secret: ByteArray, val bunkerKey: String, val eventId: String, val done: kotlinx.coroutines.CompletableDeferred<Nip46Client.Reply>)
+    private val waiters = java.util.concurrent.ConcurrentHashMap<String, Waiter>()
+    private val lock = Any()
+    private var poller: kotlinx.coroutines.Job? = null
+    val waiting: Int get() = waiters.size
+
+    private fun refusal(st: Int): KeyFailure = if (st == 0x04 || st == 0x05) KeyAway(Bunker.refusal(st)) else KeyFailure(Bunker.refusal(st))
+
+    /** Replies and drops out of a 0xB9 answer. */
+    private fun take(a: AppChannel.Answer, poll: Boolean = false) {
+        if (a.rsp == AppChannel.R_ERR) {
+            val st = a.body.firstOrNull()?.toInt()?.and(0xFF) ?: 0xFF
+            if (poll && st == Bunker.S_BUSY) return            // busy with an approval: ask again shortly
+            throw refusal(st)
+        }
+        val r = (if (a.rsp == AppChannel.R_NIP46) Bunker.decodeReplies(a.body) else null) ?: throw KeyFailure("The KEY's answer couldn't be read.")
+        for (d in r.drops) waiters.values.firstOrNull { it.eventId.startsWith(d.id) }?.done?.completeExceptionally(KeyFailure(Nip46Client.dropText(d.reason)))
+        for (m in r.messages) route(m)
+    }
+
+    private fun route(m: String) {
+        for (w in waiters.values.toList()) {
+            val reply = Nip46Client.open(m, w.secret, w.bunkerKey) ?: continue
+            waiters[reply.id]?.done?.complete(reply)        // a late reply to a request no longer waited for is let go
+            return
+        }
+        stray(m)
+    }
+
+    private fun ensurePoller() = synchronized(lock) {
+        if (poller?.isActive == true) return@synchronized
+        poller = scope.launch {
+            while (true) {
+                delay(pollMs)
+                synchronized(lock) { if (waiters.isEmpty()) { poller = null; return@launch } }
+                try { take(caller(AppChannel.C_NIP46_POLL, ByteArray(0)), poll = true) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) {
+                    // The link or the KEY is gone for every request alike.
+                    val why = e as? KeyFailure ?: KeyFailure("The KEY couldn't be reached.")
+                    for (w in waiters.values.toList()) w.done.completeExceptionally(why)
+                }
+            }
+        }
+    }
+
+    /** One request and its reply. Throws KeyAway when the KEY cannot take anything now, KeyFailure when
+     *  this request was dropped or not answered within `timeoutMs`. */
+    suspend fun call(secret: ByteArray, bunkerKey: String, id: String, method: String, params: List<String>, now: Int, nonce: ByteArray, aux: ByteArray, timeoutMs: Long): Nip46Client.Reply {
+        val ev = Nip46Client.request(secret, bunkerKey, id, method, params, now, nonce, aux) ?: throw KeyFailure("The request couldn't be made.")
+        val body = ev.json.toByteArray(Charsets.UTF_8)
+        if (body.size > 32_768) throw KeyFailure("That is too large for the KEY to take (32 KB at most).")
+        val w = Waiter(secret, bunkerKey, ev.id, kotlinx.coroutines.CompletableDeferred())
+        waiters[id] = w
+        try {
+            val end = System.currentTimeMillis() + timeoutMs
+            while (true) {
+                val a = caller(AppChannel.C_NIP46, body)
+                val st = if (a.rsp == AppChannel.R_ERR) a.body.firstOrNull()?.toInt()?.and(0xFF) else null
+                // Busy: an approval is on the KEY's screen, or 8 requests wait. Not taken: send it again.
+                if (st == Bunker.S_BUSY && System.currentTimeMillis() + 1500 < end) { delay(700); continue }
+                take(a)
+                break
+            }
+            ensurePoller()
+            val left = end - System.currentTimeMillis()
+            return kotlinx.coroutines.withTimeoutOrNull(maxOf(left, 1)) { w.done.await() } ?: throw KeyFailure("Your KEY did not answer in time.")
+        } finally { waiters.remove(id) }
+    }
+}
+
 // MARK: - NIP-55: which app, what it asks, and whether to go on
 
 /** An app the owner allowed. Known by package and signing certificate: a changed certificate is another app. */
@@ -375,6 +462,13 @@ object Nip55 {
         }
         return out.toList()
     }
+
+    /** Kinds a person makes by doing something in the app (a note, a reply, a like, a repost, a follow, a
+     *  profile, a delete, a zap, an article). Every other kind an app signs by itself, often and unasked
+     *  (relay and server sign-ins, lists, drafts): when the KEY cannot be reached those are refused
+     *  outright, so they do not each open a page. */
+    val byHand = setOf(0, 1, 3, 5, 6, 7, 16, 1111, 9734, 30023)
+    fun asksByItself(kind: Int): Boolean = kind !in byHand
 
     /** What a kind is, for the small sheet. Never the content. */
     fun kindName(kind: Int): String = when (kind) {

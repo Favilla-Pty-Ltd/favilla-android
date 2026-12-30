@@ -162,18 +162,12 @@ class NostrSignActivity : ComponentActivity() {
                         }
                         is Nip55.Verdict.Sign -> {
                             phase = Phase.Working; onKey = false
-                            // One session for every signature waiting, so a batch does not connect again for each.
-                            KeyClient.session(this@NostrSignActivity) { ch, hello ->
-                                var next: Nip55.Verdict = v
-                                while (true) {
-                                    val cur = next as? Nip55.Verdict.Sign ?: break
-                                    val r = queue.first()
-                                    scope.launch { headline = "Signing " + Nip55.kindName(cur.event.kind); line = "Sent to your KEY"; onKey = false }
-                                    val ev = Signer.sign(ch, hello, cur.app, cur.event) { scope.launch { onKey = true } }
-                                    queue.removeFirst(); answers.add(Nip55.Answer(packageName, r.id, ev.sig ?: "", ev.json))
-                                    next = if (queue.isEmpty()) Nip55.Verdict.Refuse("") else Nip55.decide(queue.first(), who, Signer.apps(), Signer.on)
-                                }
-                            }
+                            // The link to the KEY is kept between requests, and a signature the app already asked
+                            // for in the background (the content provider) is joined here, not asked for again.
+                            headline = "Signing " + Nip55.kindName(v.event.kind); line = "Sent to your KEY"
+                            val waiting = scope.launch { kotlinx.coroutines.delay(1500); onKey = true }
+                            val ev = try { Signer.signJob(this@NostrSignActivity, v.app, v.event).await() } finally { waiting.cancel() }
+                            queue.removeFirst(); answers.add(Nip55.Answer(packageName, req.id, ev.sig ?: "", ev.json))
                         }
                     }
                 }

@@ -28,6 +28,8 @@ import io.favillakey.protocol.SignerApp
 import io.favillakey.protocol.SignerMint
 import io.favillakey.protocol.hex
 import io.favillakey.protocol.unhex
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -48,6 +50,9 @@ object Signer {
         try {
             ctx.packageManager.setComponentEnabledSetting(component(ctx),
                 if (want) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+            // The background way in (the content providers) goes on and off with the sheet.
+            ctx.packageManager.setComponentEnabledSetting(ComponentName(ctx, "io.favillakey.app.NostrSignProvider"),
+                if (want) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
         } catch (e: Exception) { KeyClient.log("signer: could not switch the way in: ${e.javaClass.simpleName}") }
     }
 
@@ -57,8 +62,12 @@ object Signer {
         if (enabled != on) setOn(ctx, on)
     }
 
-    fun apps(): List<SignerApp> = SignerApp.list(Store.signerApps)
-    private fun keep(list: List<SignerApp>) { Store.signerApps = SignerApp.listJson(list) }
+    /** The allowed apps. Read from the sealed store once and held: an app asks in the background many times a minute. */
+    @Volatile private var held: List<SignerApp>? = null
+    fun apps(): List<SignerApp> = held ?: SignerApp.list(Store.signerApps).also { held = it }
+    private fun keep(list: List<SignerApp>) { Store.signerApps = SignerApp.listJson(list); held = list }
+    /** The pairing was forgotten: the apps went with it. */
+    fun forgotten() { held = null }
 
     /** Who started the sheet, as Android says: the package it names and that package's signing certificate.
      *  Null when Android names nobody (started without a result) or the app has more than one signer. */
@@ -78,6 +87,85 @@ object Signer {
     } catch (e: Exception) { pkg }
 
     fun iconOf(ctx: Context, pkg: String): Drawable? = try { ctx.packageManager.getApplicationIcon(pkg) } catch (e: Exception) { null }
+
+    // ---- in the background: one kept link, requests in flight together, each answer to its own request
+
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    @Volatile private var appCtx: Context? = null
+    @Volatile private var awayUntil = 0L
+    /** The KEY was out of reach, locked or in another mode a moment ago: for 20 s nothing is tried, so a
+     *  burst of requests is answered at once instead of each waiting on Bluetooth. */
+    val away: Boolean get() = System.currentTimeMillis() < awayUntil
+    private fun noteAway() { awayUntil = System.currentTimeMillis() + 20_000 }
+
+    private val bus by lazy {
+        io.favillakey.protocol.Nip46Bus({ cmd, body ->
+            val ctx = appCtx ?: throw io.favillakey.protocol.KeyAway("Favilla is not ready.")
+            try { NostrLink.request(ctx, cmd, body) }
+            catch (e: io.favillakey.protocol.KeyAway) { throw e }
+            // The link could not be made or broke: the KEY is away for every request alike.
+            catch (e: KeyFailure) { throw io.favillakey.protocol.KeyAway(if (e.text == NostrLink.NOT_NOSTR_BT || e.text == NostrLink.VAULT_MODE) NOT_NOSTR else e.text) }
+        }, scope, stray = { BunkerService.stray(it) })
+    }
+    private var idle: kotlinx.coroutines.Job? = null
+
+    private suspend fun viaBus(ctx: Context, app: SignerApp, method: String, params: List<String>, seconds: Int): Nip46Client.Reply {
+        appCtx = ctx.applicationContext
+        try {
+            return bus.call(app.clientSecret.unhex(), app.bunkerKey, random(8).hex(), method, params, (System.currentTimeMillis() / 1000).toInt(), random(32), random(32), seconds * 1000L)
+        } catch (e: io.favillakey.protocol.KeyAway) { noteAway(); throw e }
+        finally {
+            // The link stays up for the next request, and is closed 45 s after the last one.
+            synchronized(this) {
+                idle?.cancel()
+                idle = scope.launch { kotlinx.coroutines.delay(NostrLink.signerIdleMs + 500); if (bus.waiting == 0) NostrLink.closeIfSignerIdle() }
+            }
+        }
+    }
+
+    /** Signatures in flight and just made, by app and event: the content provider and the sheet asking for
+     *  the same event share one request to the KEY, so the KEY is never asked twice for it. In memory, for
+     *  a minute; a signed event is public the moment the app has it. */
+    private val jobs = java.util.concurrent.ConcurrentHashMap<String, kotlin.Pair<Long, kotlinx.coroutines.Deferred<LinkEvent>>>()
+
+    fun signJob(ctx: Context, app: SignerApp, event: Nip46Client.Unsigned): kotlinx.coroutines.Deferred<LinkEvent> {
+        val key = app.pkg + "|" + app.cert + "|" + LinkEvent.rumor(app.owner, event.createdAt, event.kind, event.tags, event.content).id
+        val now = System.currentTimeMillis()
+        for (k in jobs.keys) { val j = jobs[k] ?: continue; if (now - j.first > 60_000) jobs.remove(k) }
+        synchronized(jobs) {
+            jobs[key]?.let { return it.second }
+            val d = scope.async {
+              try {
+                val r = viaBus(ctx, app, Nip55.SIGN_EVENT, listOf(event.json(app.owner)), 75)
+                val result = r.result ?: throw KeyFailure(if (r.error.isNullOrBlank()) "Not signed: declined on your KEY, or nobody pressed in time." else "Not signed. Your KEY said: ${r.error!!.take(80)}")
+                val signed = Nip46Client.signed(event, result, app.owner)
+                if (signed == null) { KeyClient.log("signer: ${app.pkg} kind ${event.kind}: the answer did not match what was asked, not handed over"); throw KeyFailure("The KEY's answer was not a signature over what the app asked for. Nothing was handed to the app.") }
+                KeyClient.log("signer: ${app.pkg} kind ${event.kind} signed")
+                signed
+              } catch (e: Exception) {
+                jobs.remove(key)            // a failure is not kept: the next ask tries the KEY again
+                if (e is KeyFailure) KeyClient.log("signer: ${app.pkg} kind ${event.kind} not signed (${if (e is io.favillakey.protocol.KeyAway) "the KEY is away" else "refused or not answered"})")
+                throw e
+              }
+            }
+            jobs[key] = now to d
+            return d
+        }
+    }
+
+    /** At most three encrypts or decrypts with the KEY at once, so a burst of them never fills the KEY's
+     *  eight places and a signature the owner is waiting for goes ahead. */
+    private val reads = kotlinx.coroutines.sync.Semaphore(3)
+
+    /** nip04/nip44 encrypt or decrypt through the KEY, by its own read gate and limits. The text is
+     *  returned and nothing of it is logged or kept. Throws when the KEY refuses or is away. */
+    suspend fun crypt(ctx: Context, app: SignerApp, method: String, other: String, text: String): String {
+        reads.acquire()
+        try {
+            val r = viaBus(ctx, app, method, listOf(other, text), 30)
+            return r.result ?: throw KeyFailure("refused")
+        } finally { reads.release() }
+    }
 
     private fun call(ch: KeyChannel): suspend (Int, ByteArray) -> AppChannel.Answer = { cmd, body -> ch.request(cmd, body, timeoutMs = 8000) }
 
@@ -121,18 +209,6 @@ object Signer {
             KeyClient.log("signer: ${who.pkg} not added (${(e as? KeyFailure)?.text ?: e.javaClass.simpleName})")
             throw e
         }
-    }
-
-    /** sign_event: the KEY signs by its own rules (it may ask on its screen); what comes back is handed
-     *  over only if it is the owner's signature over exactly what was asked. */
-    suspend fun sign(ch: KeyChannel, hello: AppChannel.Hello, app: SignerApp, event: Nip46Client.Unsigned, onWaiting: () -> Unit): LinkEvent {
-        if (!hello.isNostr) throw KeyFailure(NOT_NOSTR)
-        val r = ask(ch, app.clientSecret.unhex(), app.bunkerKey, Nip55.SIGN_EVENT, listOf(event.json(app.owner)), 75, onWaiting)
-        val result = r.result ?: throw KeyFailure(if (r.error.isNullOrBlank()) "Not signed: declined on your KEY, or nobody pressed in time." else "Not signed. Your KEY said: ${r.error!!.take(80)}")
-        val signed = Nip46Client.signed(event, result, app.owner)
-        if (signed == null) { KeyClient.log("signer: ${app.pkg} kind ${event.kind}: the answer did not match what was asked, not handed over"); throw KeyFailure("The KEY's answer was not a signature over what the app asked for. Nothing was handed to the app.") }
-        KeyClient.log("signer: ${app.pkg} kind ${event.kind} signed")
-        return signed
     }
 
     /** Remove an app: the phone forgets its client key at once (so it is refused from now), then the KEY
