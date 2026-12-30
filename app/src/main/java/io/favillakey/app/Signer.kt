@@ -56,11 +56,23 @@ object Signer {
         } catch (e: Exception) { KeyClient.log("signer: could not switch the way in: ${e.javaClass.simpleName}") }
     }
 
-    /** At start: the way in always matches the switch (a public build installed over a test build closes it). */
+    /** At start, and whenever the sheet opens: both ways in (the sheet and the content providers) match the
+     *  switch. Both are looked at: run 141 looked only at the sheet, so on a phone where the switch was
+     *  already on from an earlier build the providers stayed disabled and every request opened the sheet
+     *  (the owner's bench, 30 Dec 2026). A public build installed over a test build closes both. */
     fun settle(ctx: Context) {
-        val enabled = try { ctx.packageManager.getComponentEnabledSetting(component(ctx)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED } catch (e: Exception) { false }
-        if (enabled != on) setOn(ctx, on)
+        fun enabled(name: String) = try { ctx.packageManager.getComponentEnabledSetting(ComponentName(ctx, name)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED } catch (e: Exception) { false }
+        val sheet = enabled("io.favillakey.app.NostrSignActivity"); val providers = enabled("io.favillakey.app.NostrSignProvider")
+        if (sheet != on || providers != on) {
+            KeyClient.log("signer: the ways in set to ${if (on) "on" else "off"} (the sheet was ${if (sheet) "on" else "off"}, the background way ${if (providers) "on" else "off"})")
+            setOn(ctx, on)
+        }
     }
+
+    /** The background way in was asked: one line in the log the first time and then every hundredth, so a
+     *  bench log shows whether an app is using it at all. Never what was asked. */
+    private val asks = java.util.concurrent.atomic.AtomicInteger()
+    fun asked() { val n = asks.incrementAndGet(); if (n == 1 || n % 100 == 0) KeyClient.log("signer: asked in the background, $n time${if (n == 1) "" else "s"} since Favilla started") }
 
     /** The allowed apps. Read from the sealed store once and held: an app asks in the background many times a minute. */
     @Volatile private var held: List<SignerApp>? = null

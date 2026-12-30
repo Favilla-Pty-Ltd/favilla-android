@@ -56,6 +56,7 @@ class NostrSignProvider : ContentProvider() {
         val ctx = context ?: return null
         Store.init(ctx)
         if (!Signer.on || !Store.isPaired) return null
+        Signer.asked()
         val type = uri.authority?.substringAfterLast('.')?.lowercase() ?: return null
         val who = caller() ?: return null
         val app = Signer.apps().firstOrNull { it.pkg == who.pkg && it.cert == who.cert } ?: return null

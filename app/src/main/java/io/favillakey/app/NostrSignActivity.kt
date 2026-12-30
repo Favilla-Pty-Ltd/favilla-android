@@ -89,6 +89,7 @@ class NostrSignActivity : ComponentActivity() {
         // No text box here: never take the keyboard from the app behind (see SheetActivity).
         window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
         Store.init(this)
+        Signer.settle(this)            // the background way in is on whenever the sheet is
         setResult(Activity.RESULT_CANCELED)
         val demo = if (BuildConfig.DEBUG) intent.getStringExtra("demo") else null
         if (demo != null) sample(demo) else {
