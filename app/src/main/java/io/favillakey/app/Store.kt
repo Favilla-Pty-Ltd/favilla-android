@@ -73,7 +73,7 @@ object Store : CounterStore {
 
     /** Everything the app holds for the KEY goes. Only on the owner's tap, or when the KEY this phone trusts says the pairing is gone. */
     fun forgetPairing() {
-        synchronized(lock) { prefs.edit().remove("creds").remove("ctr").remove("trusted").remove("pairId").remove("life").putBoolean("clientReset", true).commit() }
+        synchronized(lock) { prefs.edit().remove("creds").remove("ctr").remove("trusted").remove("pairId").remove("life").remove("signerApps").putBoolean("clientReset", true).commit() }
     }
 
     // ---- the counter: strictly rising, written before it is used
@@ -158,6 +158,32 @@ object Store : CounterStore {
     var bunkerOn: Boolean
         get() = prefs.getBoolean("bunkerOn", false)
         set(v) { prefs.edit().putBoolean("bunkerOn", v).apply() }
+
+    /** Sign for apps on this phone (NIP-55, firmware issue #181) on. Off by default. */
+    var signOn: Boolean
+        get() = prefs.getBoolean("signOn", false)
+        set(v) { prefs.edit().putBoolean("signOn", v).commit() }
+
+    /** The apps allowed to ask (package, certificate, name, and each one's own NIP-46 client key), sealed
+     *  by the same Keystore key as the pairing. Never an event, a message or anything an app asked for. */
+    var signerApps: String
+        get() {
+            val s = prefs.getString("signerApps", null) ?: return ""
+            return try {
+                val d = Base64.decode(s, Base64.NO_WRAP)
+                val c = Cipher.getInstance("AES/GCM/NoPadding")
+                c.init(Cipher.DECRYPT_MODE, wrapKey(), GCMParameterSpec(128, d, 0, 12))
+                String(c.doFinal(d, 12, d.size - 12), Charsets.UTF_8)
+            } catch (e: Exception) { "" }
+        }
+        set(v) {
+            try {
+                val c = Cipher.getInstance("AES/GCM/NoPadding")
+                c.init(Cipher.ENCRYPT_MODE, wrapKey())
+                val sealed = c.iv + c.doFinal(v.toByteArray(Charsets.UTF_8))
+                prefs.edit().putString("signerApps", Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()
+            } catch (e: Exception) { }
+        }
 
     /** After an app pairing the client enrols afresh with this KEY: its device pairing is cleared before its next load. */
     var clientReset: Boolean

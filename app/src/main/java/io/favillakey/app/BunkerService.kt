@@ -57,6 +57,14 @@ import java.util.concurrent.TimeUnit
 class BunkerService : Service() {
     companion object {
         const val CHANNEL = "bunker"
+        @Volatile private var live: BunkerService? = null
+        /** A reply the NIP-55 sheet collected from the KEY that was not its own: a relay client's, when this
+         *  service is on. It is published as it would have been. */
+        fun stray(message: String) {
+            val s = live ?: return
+            val relays = s.info?.relays ?: return
+            s.scope.launch { s.publishAll(listOf(message), relays) }
+        }
         fun start(ctx: Context) {
             Store.bunkerOn = true
             androidx.core.content.ContextCompat.startForegroundService(ctx, Intent(ctx, BunkerService::class.java))
@@ -83,6 +91,7 @@ class BunkerService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        live = this
         val mgr = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26 && mgr.getNotificationChannel(CHANNEL) == null) {
             mgr.createNotificationChannel(NotificationChannel(CHANNEL, "Sign for other apps", NotificationManager.IMPORTANCE_LOW))
@@ -266,6 +275,7 @@ class BunkerService : Service() {
 
     override fun onDestroy() {
         running = false
+        if (live === this) live = null
         val old = sockets.toList()
         sockets.clear()
         old.forEach { it.cancel() }

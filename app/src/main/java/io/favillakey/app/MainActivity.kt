@@ -87,6 +87,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Demo.mode = if (BuildConfig.DEBUG) intent.getStringExtra("demo") else null
+        if (Demo.mode?.startsWith("x-signer") == true) {
+            // A sample run of the sheet another Nostr app opens (firmware issue #181).
+            startActivity(Intent(this, NostrSignActivity::class.java).putExtra("demo", Demo.mode))
+            finish()
+            return
+        }
         if (Demo.mode?.startsWith("x-") == true) {
             // A sample run of the sign-in sheet (it is not exported, so it is opened from here).
             startActivity(Intent(this, io.favillakey.app.provider.SheetActivity::class.java).putExtra("demo", Demo.mode))

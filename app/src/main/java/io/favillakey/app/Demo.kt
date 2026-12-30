@@ -29,6 +29,12 @@ object Demo {
         passkey("forum.example.org", "you", 0xC3, 2),
     )
 
+    /** Sample apps for Settings > Connection > Sign for other apps. The keys are made up and open nothing. */
+    fun signerApps(): List<io.favillakey.protocol.SignerApp> = if (mode != "settings-signer") emptyList() else listOf(
+        io.favillakey.protocol.SignerApp("com.vitorpamplona.amethyst", "ab".repeat(32), "Amethyst", "01".repeat(32), "02".repeat(32), "03".repeat(32), 1798600000),
+        io.favillakey.protocol.SignerApp("net.primal.android", "cd".repeat(32), "Primal", "04".repeat(32), "05".repeat(32), "06".repeat(32), 1798600000),
+    )
+
     fun apply(m: AppModel) {
         val name = mode ?: return
         m.paired = !name.startsWith("unpaired") && !name.startsWith("pair")
@@ -90,6 +96,7 @@ object Demo {
                 if (name == "settings-key") m.settingsSub = "key"
                 if (name == "settings-help") m.settingsSub = "trouble"
                 if (name == "settings-autofill") m.settingsSub = "autofill"
+                if (name == "settings-signer") m.settingsSub = "connection"
             }
         }
     }

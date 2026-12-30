@@ -68,7 +68,10 @@ object Parked {
     /** Sign for other apps (the bunker). Its service has only ever been compiled, never run against a KEY, so the
      *  build people download does not offer it (firmware issue #174): the Settings section is not drawn and the
      *  service is not started. A debug build keeps it, with its bench note, until the bench has proved it. */
-    val SIGN_FOR_OTHER_APPS: Boolean get() = BuildConfig.DEBUG
+     *  30 Dec 2026 (firmware issue #181): a branch's test build (BuildConfig.BENCH, set by CI off main and off
+     *  tags, version name ending "test") offers it too, marked TEST and off by default, so the owner can bench
+     *  it with the signed build that keeps his pairing. Never a build from main. */
+    val SIGN_FOR_OTHER_APPS: Boolean get() = BuildConfig.DEBUG || BuildConfig.BENCH
 }
 
 object Simple {

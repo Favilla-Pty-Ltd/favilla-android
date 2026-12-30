@@ -222,6 +222,7 @@ class AppModel(private val ctx: Context) {
         ImportFromApp.clean(ctx)
         // A build that does not offer Sign for other apps never leaves its service on from an earlier build.
         if (!Parked.SIGN_FOR_OTHER_APPS && Store.bunkerOn) try { BunkerService.stop(ctx) } catch (e: Exception) { Store.bunkerOn = false }
+        Signer.settle(ctx)
         BrowserStore.load(ctx)
         route = Store.nostrRoute; wifiHost = Store.wifiHost
         if (demo != null) Demo.apply(this) else { paired = Store.isPaired; life = Store.lastLife }

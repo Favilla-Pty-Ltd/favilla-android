@@ -11,6 +11,7 @@ package io.favillakey.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -234,21 +235,66 @@ private fun ConnectionPage(m: AppModel) {
                 Text("Link: " + NostrLink.state, style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 8.dp))
             }
         }
-        // Debug builds only (Parked.SIGN_FOR_OTHER_APPS): never on a page a buyer sees.
-        if (Parked.SIGN_FOR_OTHER_APPS) {
-            val bunkerCtx = androidx.compose.ui.platform.LocalContext.current
-            var bunker by remember { mutableStateOf(Store.bunkerOn) }
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.card).padding(16.dp)) {
-                Text("Sign for other apps: the bunker (NIP-46)", style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
-                Text("Other Nostr apps can ask your KEY to sign, through a relay. This phone carries the request to the KEY, which approves and signs in its NOSTR door; the phone never holds your Nostr key.",
-                    style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp, bottom = 14.dp))
-                BrandButton(if (bunker) "TURN OFF" else "TURN ON", filled = !bunker) {
-                    if (bunker) { BunkerService.stop(bunkerCtx); bunker = false } else { BunkerService.start(bunkerCtx); bunker = true }
+        // A debug build or a branch's test build only (Parked.SIGN_FOR_OTHER_APPS): never on a page a buyer sees.
+        if (Parked.SIGN_FOR_OTHER_APPS) SignForOtherApps(m)
+    }
+}
+
+/** Sign for other apps, as a TEST: apps on this phone (NIP-55, firmware issue #181) and apps elsewhere through
+ *  relays (the bunker service). Both off until the owner turns them on. */
+@Composable
+private fun SignForOtherApps(m: AppModel) {
+    val c = Brand.c
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var on by remember { mutableStateOf(Signer.on || m.demo == "settings-signer") }
+    var apps by remember { mutableStateOf(if (m.demo != null) Demo.signerApps() else Signer.apps()) }
+    var note by remember { mutableStateOf<String?>(null) }
+    var sure by remember { mutableStateOf<String?>(null) }
+    var bunker by remember { mutableStateOf(Store.bunkerOn) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.card).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Sign for other apps", style = Brand.font(16, FontWeight.SemiBold), color = c.ink, modifier = Modifier.weight(1f))
+            Pill("TEST", Tone.Warn)
+        }
+        Text("Other Nostr apps on this phone (Amethyst, Primal) can sign in with Favilla. Your KEY signs; this phone only carries the request, and never holds your Nostr key. Each new app needs ALLOW here and ENTER on the KEY.",
+            style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp, bottom = 14.dp))
+        BrandButton(if (on) "TURN OFF" else "TURN ON", filled = !on) { Signer.setOn(ctx, !on); on = Signer.on; note = null }
+        Text(if (on) "On. In the other app, choose to sign in with a signer app and pick Favilla. Keep the KEY in NOSTR over Bluetooth, PIN in." else "Off. Other apps cannot see Favilla as a signer.",
+            style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 10.dp))
+        if (apps.isNotEmpty()) {
+            Text("ALLOWED APPS", style = Brand.font(12, FontWeight.SemiBold, 1.2), color = c.grey, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp))
+            for (a in apps) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(a.name.ifEmpty { a.pkg }, style = Brand.font(16, FontWeight.SemiBold), color = c.ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(a.pkg, style = Brand.small, color = c.grey, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                    Text(if (sure == a.pkg) "Tap again to remove" else "Remove", style = Brand.font(14, FontWeight.SemiBold), color = c.danger,
+                        modifier = Modifier.clickable {
+                            if (sure != a.pkg) sure = a.pkg else {
+                                sure = null; note = "Removing"
+                                scope.launch { note = Signer.remove(ctx, a); apps = Signer.apps() }
+                            }
+                        }.padding(8.dp))
                 }
-                Text(if (bunker) "On. Keep the KEY in NOSTR Bluetooth mode and nearby." else "Off.", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 10.dp))
-                Text("Not run against a KEY yet. The KEY's Bluetooth wake nudge and background push aren't wired, so it serves requests while the app has been open.", style = Brand.small, color = c.faint, modifier = Modifier.padding(top = 8.dp))
             }
         }
+        note?.let { Text(it, style = Brand.small, color = c.ink, modifier = Modifier.padding(top = 10.dp)) }
+        Text("A test. Signs in and signs events. Encrypting and reading messages for other apps is not built yet, so direct messages in those apps will not work.", style = Brand.small, color = c.faint, modifier = Modifier.padding(top = 12.dp))
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.card).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Apps elsewhere, through relays", style = Brand.font(16, FontWeight.SemiBold), color = c.ink, modifier = Modifier.weight(1f))
+            Pill("TEST", Tone.Warn)
+        }
+        Text("For an app on another device that has a bunker link from your KEY (NIP-46). While this is on, the phone listens on the KEY's relays and carries each request to the KEY.",
+            style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp, bottom = 14.dp))
+        BrandButton(if (bunker) "TURN OFF" else "TURN ON", filled = !bunker) {
+            if (bunker) { BunkerService.stop(ctx); bunker = false } else { BunkerService.start(ctx); bunker = true }
+        }
+        Text(if (bunker) "On. Keep the KEY in NOSTR over Bluetooth and nearby." else "Off.", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 10.dp))
+        Text("A test. It serves requests while Favilla has been opened, and Android stops it after six hours in a day.", style = Brand.small, color = c.faint, modifier = Modifier.padding(top = 12.dp))
     }
 }
 

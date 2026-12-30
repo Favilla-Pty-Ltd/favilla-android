@@ -6,6 +6,10 @@ plugins {
 
 // The build number is the CI run number, as on the iPhone app.
 val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+// A branch's test build (firmware issue #181): CI sets FAVILLA_BENCH=1 off main and off tags. Its release
+// build shows what is parked as a TEST (Parked.SIGN_FOR_OTHER_APPS) and its version name ends "test".
+// A build from main or a tag never has it: the workflow fails if one does.
+val bench = System.getenv("FAVILLA_BENCH") == "1"
 
 android {
     namespace = "io.favillakey.app"
@@ -17,7 +21,8 @@ android {
         targetSdk = 36
         versionCode = buildNumber
         // Shown in Settings and by Android. "beta" until the first store release (firmware issue #174).
-        versionName = "0.1 beta"
+        versionName = if (bench) "0.1 beta test" else "0.1 beta"
+        buildConfigField("boolean", "BENCH", bench.toString())
     }
 
     // CI keeps one debug key (see the workflow) so a new build installs over the last.

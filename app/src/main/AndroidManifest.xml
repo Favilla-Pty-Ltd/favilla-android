@@ -75,6 +75,27 @@
             </intent-filter>
         </activity>
 
+        <!-- Signing for other Nostr apps on this phone (NIP-55, firmware issue #181). DISABLED here: Favilla is
+             not offered to any app as a signer until the owner turns it on in a build that has the feature
+             (Signer.setOn), so a public build never answers "nostrsigner:". singleTop: an app that asks for
+             several signatures sends the later ones to the sheet already open. Who is asking is taken from
+             Android (the calling package and its certificate), never from the request. -->
+        <activity
+            android:name=".NostrSignActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="stateAlwaysHidden"
+            android:theme="@style/Theme.Favilla.Sheet">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="nostrsigner" />
+            </intent-filter>
+        </activity>
+
         <!-- The bunker: signs for other Nostr apps while it is on. -->
         <service
             android:name=".BunkerService"
