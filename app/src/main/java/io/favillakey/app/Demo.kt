@@ -29,6 +29,11 @@ object Demo {
         passkey("forum.example.org", "you", 0xC3, 2),
     )
 
+    /** The sample accounts with a changed password waiting for its answer, and an old copy whose login is
+     *  gone (firmware issue #184). */
+    val accountsOld: List<AppChannel.ListEntry> get() = accounts +
+        entry(8, "mail.example.com (old)", "you@example.com", 0x41) + entry(9, "forum.example.net (old)", "you", 0x41)
+
     fun apply(m: AppModel) {
         val name = mode ?: return
         m.paired = !name.startsWith("unpaired") && !name.startsWith("pair")
@@ -49,6 +54,11 @@ object Demo {
             }
             name.startsWith("vault") -> {
                 m.screen = Screen.Vault
+                if (name.startsWith("vault-old")) {
+                    m.entries = accountsOld
+                    if (name == "vault-old-login") m.open = Accounts.page(accountsOld).logins.first { it.site == "mail.example.com" }
+                    if (name == "vault-old-only") m.open = Accounts.page(accountsOld).logins.first { it.site == "forum.example.net (old)" }
+                }
                 if (name == "vault-sheet") m.open = Accounts.page(accounts).logins.first { it.site == "cloud.example.io" }
                 // A login's page (firmware issue #167): something to fix, nothing to fix, and the pages under it.
                 if (name == "vault-sheet-ok") m.open = Accounts.page(accounts).logins.firstOrNull { val h = it.login?.health; h != null && h.hasCode && !io.favillakey.protocol.KeyMenu.Login.passwordState(h.breached, h.reused, h.strength).second } ?: Accounts.page(accounts).logins.first()

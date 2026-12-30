@@ -17,6 +17,7 @@ import io.favillakey.protocol.Accounts
 import io.favillakey.protocol.AppChannel
 import io.favillakey.protocol.KeyChannel
 import io.favillakey.protocol.KeyFailure
+import io.favillakey.protocol.KeyMenu
 import io.favillakey.protocol.VaultCourier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -572,8 +573,40 @@ class AppModel(private val ctx: Context) {
     fun newOneWorks(old: AppChannel.ListEntry) = run("Asking the KEY") { ch, hello ->
         vaultOnly(hello)
         val body = AppChannel.pwDeleteBody(listOf(old.id ?: throw KeyFailure("This entry has no id."))) ?: throw KeyFailure("This entry can't be deleted from here.")
-        onKey(ch, "The KEY shows DELETE ENTRY for ${old.site}. Hold ENTER there to let the old password go.", AppChannel.C_PW_DELETE, body, AppChannel::pwStatusText)
-        notice = "The old password is gone from your KEY."
+        onKey(ch, KeyMenu.OldCopy.worksOnKey(old.site), AppChannel.C_PW_DELETE, body, AppChannel::pwStatusText)
+        notice = KeyMenu.OldCopy.WORKS_DONE
+        readList(ch)
+    }
+
+    /** The logins whose new password is waiting for an answer, each with the old copy the KEY kept. */
+    val waitingChanges: List<Pair<AppChannel.ListEntry, AppChannel.ListEntry>> get() = Accounts.waiting(entries)
+
+    /** "No": the site refused the new password, so the old one goes back into the login and the new one is
+     *  removed (PW_PUT_BACK 0x60, KEY 11jk, firmware issue #184; a held ENTER). The KEY has the old
+     *  password; the app never sees it. A KEY before 11jk answers 0x07 and the page says how to do it there. */
+    fun putBack(old: AppChannel.ListEntry) = run("Asking the KEY") { ch, hello ->
+        vaultOnly(hello)
+        val body = old.id?.let { AppChannel.pwPutBackBody(it) } ?: throw KeyFailure("This entry has no id.")
+        onKey(ch, KeyMenu.OldCopy.backOnKey(KeyMenu.OldCopy.siteOf(old.site)), AppChannel.C_PW_PUT_BACK, body, AppChannel::pwPutBackAck)
+        notice = KeyMenu.OldCopy.BACK_DONE
+        readList(ch)
+    }
+
+    /** PUT IT BACK on an old copy whose login is gone: it becomes the login again. PW_PUT_BACK where the
+     *  KEY has it; a KEY before 11jk answers 0x07, and there an ordinary edit does it (PW_SAVE on the copy's
+     *  id: the site less " (old)", the same username, no password so the KEY keeps it, an empty note). */
+    fun putBackOnly(old: AppChannel.ListEntry) = run("Asking the KEY") { ch, hello ->
+        vaultOnly(hello)
+        val id = old.id ?: throw KeyFailure("This entry has no id.")
+        val site = KeyMenu.OldCopy.siteOf(old.site)
+        try {
+            onKey(ch, KeyMenu.OldCopy.backOnKey(site), AppChannel.C_PW_PUT_BACK, AppChannel.pwPutBackBody(id) ?: throw KeyFailure("This entry has no id."), AppChannel::pwPutBackAck)
+        } catch (e: KeyFailure) {
+            if (e.text != KeyMenu.OldCopy.NEEDS_UPDATE) throw e
+            onKey(ch, "Hold ENTER on the KEY to save the change to $site", AppChannel.C_PW_SAVE, AppChannel.pwSaveBody(id, site, old.user, "", ""), AppChannel::pwStatusText)
+        }
+        open = null; loginSub = null
+        notice = KeyMenu.OldCopy.PUT_BACK_DONE
         readList(ch)
     }
 

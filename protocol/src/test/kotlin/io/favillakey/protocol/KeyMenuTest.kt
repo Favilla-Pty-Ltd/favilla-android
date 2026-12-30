@@ -1,6 +1,8 @@
 package io.favillakey.protocol
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -80,6 +82,38 @@ class KeyMenuTest {
     }
 
     /** A login's page (firmware issue #167). The same checks as the iPhone app's. */
+    @Test fun theOldPasswordsThreeAnswers() {
+        val O = KeyMenu.OldCopy
+        assertEquals("DID THE NEW PASSWORD WORK?", O.cardTitle(1)); assertEquals("DID THE NEW PASSWORDS WORK?", O.cardTitle(2))
+        assertEquals(listOf("Test it", "No", "It works"), listOf(O.TEST, O.NO, O.WORKS))
+        assertEquals("Test it first. If the site takes the new password, tap It works. If not, tap No and the old one goes back.", O.HINT)
+        assertEquals("Go back to the old password?", O.ASK_BACK); assertEquals("The new one is removed from the KEY.", O.ASK_BACK_MORE)
+        assertEquals("Update your KEY to do this from the phone. On the KEY: open the old login in PASSWORDS, press DOWN for MORE, then PUT THIS ONE BACK.", O.NEEDS_UPDATE)
+        assertEquals("This is the only password left for this site.", O.ONLY_ONE); assertEquals("PUT IT BACK", O.PUT_IT_BACK)
+        assertEquals("The old password stays on the KEY, marked old.", O.DELETE_KEEPS_OLD)
+        assertEquals("example.com", O.siteOf("example.com (old)")); assertEquals("example.com", O.siteOf("example.com"))
+        // the bytes
+        assertEquals(0x60, AppChannel.C_PW_PUT_BACK)
+        assertArrayEquals(ByteArray(8) { 7 }, AppChannel.pwPutBackBody(ByteArray(8) { 7 }))
+        assertNull(AppChannel.pwPutBackBody(ByteArray(7)))
+        assertEquals(O.NEEDS_UPDATE, AppChannel.pwPutBackAck(0x07))
+        assertTrue(AppChannel.pwPutBackAck(0x05).contains("locked"))
+        assertFalse(AppChannel.C_PW_PUT_BACK in AppChannel.encryptedRequests)
+    }
+
+    @Test fun anOldCopyWithNoLoginIsARowAndNotWaiting() {
+        fun e(n: Int, site: String, user: String) = AppChannel.ListEntry(false, site, user, id = ByteArray(8) { n.toByte() })
+        val login = e(1, "example.com", "you"); val old = e(2, "example.com (old)", "you")
+        val orphan = e(3, "shop.example (old)", "me"); val otherUser = e(4, "example.com (old)", "someone")
+        val all = listOf(login, old, orphan, otherUser)
+        assertFalse(Accounts.isOrphan(old, all)); assertTrue(Accounts.isOrphan(orphan, all)); assertTrue(Accounts.isOrphan(otherUser, all)); assertFalse(Accounts.isOrphan(login, all))
+        // the page: the login and the two copies with no login; the copy under its login is not a row
+        assertEquals(listOf("example.com", "shop.example (old)", "example.com (old)"), Accounts.page(all).logins.map { it.site })
+        // waiting: only a login that still has its copy. Never an orphan: "it works" there would delete the only password.
+        val w = Accounts.waiting(all)
+        assertEquals(1, w.size); assertSame(login, w[0].first); assertSame(old, w[0].second)
+    }
+
     @Test fun aLoginsPage() {
         val L = KeyMenu.Login; val C = KeyMenu.ChangeLink
         assertEquals(listOf("Vault", "Codes", "Add a code", "Scan QR"), L.addCodePath)

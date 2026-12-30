@@ -203,6 +203,21 @@ fun VaultScreen(m: AppModel) {
             Messages(m)
             val d = m.dup
             if (d != null && d.extras > 0 && m.asking == null) TidyCard(m, d)
+            // A changed password waiting for its answer: Test it, No, It works (firmware issue #184).
+            val waiting = m.waitingChanges
+            if (waiting.isNotEmpty()) {
+                Card {
+                    SectionLabel(KeyMenu.OldCopy.cardTitle(waiting.size))
+                    for ((login, old) in waiting) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(login.site, style = Brand.font(16, FontWeight.SemiBold), color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (login.user.isNotEmpty()) Text(login.user, style = Brand.small, color = c.grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(10.dp))
+                        ThreeAnswers(m, login, old)
+                    }
+                    Text(KeyMenu.OldCopy.HINT, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 12.dp))
+                }
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip("All", null, m.filter == 0) { m.filter = 0 }
@@ -596,13 +611,30 @@ fun AccountPage(m: AppModel, r: Accounts.Row) {
             Messages(m, Modifier.padding(top = 14.dp))
             val old = m.oldCopy(e)
             if (old != null) {
-                // The KEY kept the old password on a change: one tap to say the new one works.
-                SectionLabel("Old password kept", modifier = Modifier.padding(top = 14.dp, bottom = 10.dp))
+                // The KEY kept the old password on a change: the same three answers as the Vault page's card.
+                SectionLabel(KeyMenu.OldCopy.cardTitle(1), modifier = Modifier.padding(top = 14.dp, bottom = 10.dp))
                 Card {
-                    Text("You changed this password on the KEY. It kept the old one until you're sure the site took the new one.", style = Brand.body, color = c.ink)
+                    Text("You changed this password. The KEY is keeping the old one until you say whether the site took the new one.", style = Brand.body, color = c.ink)
                     Spacer(Modifier.height(12.dp))
-                    BrandButton("IT WORKS", filled = false, enabled = !m.busy) { m.newOneWorks(old) }
+                    ThreeAnswers(m, e, old)
+                    Text(KeyMenu.OldCopy.HINT, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 12.dp))
                 }
+            }
+            if (Accounts.isOld(e)) {
+                // An old copy whose login is gone (firmware issue #184): it is the only password for its site.
+                Spacer(Modifier.height(14.dp))
+                WarnCard(KeyMenu.OldCopy.ONLY_ONE, KeyMenu.OldCopy.ONLY_ONE_MORE)
+                Spacer(Modifier.height(12.dp))
+                BrandButton(KeyMenu.OldCopy.PUT_IT_BACK, enabled = !m.busy) { m.putBackOnly(e) }
+                Spacer(Modifier.height(14.dp))
+                LoginGroup {
+                    LoginRow("eye", "Show on the KEY", "The KEY's screen shows the password", enabled = !m.busy) { m.showOnKey(e) }
+                    Hairline()
+                    if (!sure) LoginRow("trash", "Delete from the KEY", danger = true, enabled = !m.busy) { sure = true }
+                    else LoginRow("trash", "Tap again to delete", KeyMenu.OldCopy.ONLY_ONE + " Then hold ENTER on the KEY. It can't be undone", subColor = c.danger, danger = true, enabled = !m.busy) { sure = false; m.delete(e) }
+                }
+                Spacer(Modifier.height(32.dp))
+                return@Column
             }
             Spacer(Modifier.height(14.dp))
             val (state, urgent) = KeyMenu.Login.passwordState(h?.breached == true, h?.reused == true, h?.strength ?: 0)
@@ -627,11 +659,35 @@ fun AccountPage(m: AppModel, r: Accounts.Row) {
                 LoginRow("eye", "Show on the KEY", "The KEY's screen shows the password", enabled = !m.busy) { m.showOnKey(e) }
                 Hairline()
                 if (!sure) LoginRow("trash", "Delete from the KEY", danger = true, enabled = !m.busy) { sure = true }
-                else LoginRow("trash", "Tap again to delete", "Then hold ENTER on the KEY. It can't be undone", subColor = c.danger, danger = true, enabled = !m.busy) { sure = false; m.delete(e) }
+                else LoginRow("trash", "Tap again to delete", (if (old != null) KeyMenu.OldCopy.DELETE_KEEPS_OLD + " " else "") + "Then hold ENTER on the KEY. It can't be undone", subColor = c.danger, danger = true, enabled = !m.busy) { sure = false; m.delete(e) }
             }
             Spacer(Modifier.height(12.dp))
         }
         if (e != null && !m.changing && (sub == null || sub == "websites")) FootLine()
+    }
+}
+
+/** "Did the new password work?": Test it on its own row, outlined; No and It works side by side under it
+ *  (firmware issue #184). No asks once before the KEY is asked. */
+@Composable
+fun ThreeAnswers(m: AppModel, login: AppChannel.ListEntry, old: AppChannel.ListEntry) {
+    val c = Brand.c
+    var asking by remember(old.site, old.user) { mutableStateOf(false) }
+    if (asking) {
+        Text(KeyMenu.OldCopy.ASK_BACK, style = Brand.font(16, FontWeight.SemiBold), color = c.ink)
+        Text(KeyMenu.OldCopy.ASK_BACK_MORE, style = Brand.small, color = c.danger, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            BrandButton("KEEP THE NEW ONE", Modifier.weight(1f), filled = false) { asking = false }
+            BrandButton("GO BACK", Modifier.weight(1f), enabled = !m.busy) { asking = false; m.putBack(old) }
+        }
+        return
+    }
+    // The new login, never the old copy: the KEY shows it and the site opens.
+    BrandButton(KeyMenu.OldCopy.TEST.uppercase(), filled = false, enabled = !m.busy) { m.signIn(login) }
+    Spacer(Modifier.height(10.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        BrandButton(KeyMenu.OldCopy.NO.uppercase(), Modifier.weight(1f), filled = false, enabled = !m.busy) { asking = true }
+        BrandButton(KeyMenu.OldCopy.WORKS.uppercase(), Modifier.weight(1f), enabled = !m.busy) { m.newOneWorks(old) }
     }
 }
 
