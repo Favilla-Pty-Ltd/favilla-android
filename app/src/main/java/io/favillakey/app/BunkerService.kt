@@ -10,6 +10,19 @@
 // Not yet: the KEY's Bluetooth wake nudge (R_NUDGE) and background push through
 // relay.favillakey.io, so this serves requests that arrive while the service is
 // running. Compile-verified; not run against a KEY.
+//
+// Read through on 30 Dec 2026 (firmware issue #181, before NIP-55 is built on the
+// same KEY commands). Put right then: the seen list and the sockets are touched
+// from the relays' threads and the serve loop, so both are now safe for that;
+// BUNKER_INFO is asked again at every serve (the protocol asks for it "at each
+// connect", and a link made since the service started has a new bunker key that
+// was never listened for); a request the KEY could not be reached for is kept
+// and tried again for a minute, where it used to be dropped; a relay that fails
+// while a reply is published no longer holds the others up for six seconds; the
+// seen list is trimmed. Known limit, not changed: the service's type is
+// dataSync, which Android 15 and later stop after six hours in a day (onTimeout
+// below stops it cleanly and says so). The type that has no limit,
+// connectedDevice, needs another manifest permission: the owner's decision.
 package io.favillakey.app
 
 import android.app.Notification
@@ -56,11 +69,15 @@ class BunkerService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val http = OkHttpClient.Builder().pingInterval(30, TimeUnit.SECONDS).build()
-    private val seen = HashMap<String, Long>()
+    /** Request ids already handed to the KEY, with when. Touched by the relays' threads and the serve loop. */
+    private val seen = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** When each waiting request arrived, so one the KEY could not be reached for is not tried for ever. */
+    private val arrived = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val queue = Channel<Pair<String, ByteArray>>(Channel.UNLIMITED)
-    private var sockets = mutableListOf<WebSocket>()
-    private var info: Bunker.Info? = null
-    private var running = false
+    private val sockets = java.util.concurrent.CopyOnWriteArrayList<WebSocket>()
+    @Volatile private var info: Bunker.Info? = null
+    @Volatile private var running = false
+    @Volatile private var listening: List<String> = emptyList()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -103,8 +120,7 @@ class BunkerService : Service() {
                 else { post("Waiting for the KEY in NOSTR Bluetooth mode"); delay(5000) }
             } catch (e: Exception) { post("Waiting for the KEY in NOSTR Bluetooth mode"); delay(5000) }
         }
-        val i = info ?: return
-        connect(i)
+        connect(info ?: return)
         post("Listening for sign-in requests")
         // 2. serve requests as they arrive, in bursts.
         while (scope.isActive) {
@@ -112,15 +128,35 @@ class BunkerService : Service() {
             val batch = ArrayList<Pair<String, ByteArray>>()
             batch.add(first)
             while (true) { val more = queue.tryReceive().getOrNull() ?: break; batch.add(more) }
-            val fresh = batch.filter { (id, _) -> seen[id]?.let { System.currentTimeMillis() - it < 600_000 } != true }
+            val now = System.currentTimeMillis()
+            for (k in seen.keys) if (now - (seen[k] ?: now) > 600_000) seen.remove(k)
+            val fresh = batch.distinctBy { it.first }.filter { (id, _) -> seen[id] == null }
             if (fresh.isEmpty()) continue
-            serve(fresh, i)
+            serve(fresh)
         }
     }
 
-    private suspend fun serve(reqs: List<Pair<String, ByteArray>>, i: Bunker.Info) {
+    /** Android 15 and later stop a dataSync service after six hours in a day: stop cleanly and say so. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        KeyClient.log("bunker: Android stopped the service (its six hours for today are used)")
+        post("Stopped by Android after six hours. Open Favilla to turn it on again.")
+        Store.bunkerOn = false
+        stopSelf()
+    }
+
+    private suspend fun serve(reqs: List<Pair<String, ByteArray>>) {
         try {
             val outcome = KeyClient.session(this) { ch, _ ->
+                // BUNKER_INFO at each connect: the KEY then makes links with their own bunker keys, and a
+                // link made since the last look has a key the relays were never asked about.
+                val a = ch.request(AppChannel.C_BUNKER_INFO, Bunker.infoWithKeys, timeoutMs = 6000)
+                val fresh = if (a.rsp == AppChannel.R_BUNKER_INFO) Bunker.decodeInfo(a.body) else null
+                if (fresh != null && (fresh.all != info?.all || fresh.relays != info?.relays)) {
+                    info = fresh
+                    KeyClient.log("bunker: the KEY's keys or relays changed: ${fresh.all.size} key(s), ${fresh.relays.size} relay(s); listening again")
+                    connect(fresh)
+                }
+                val i = info ?: fresh ?: throw io.favillakey.protocol.KeyFailure("the KEY gave no bunker identity")
                 Bunker.serve(
                     reqs,
                     caller = { cmd, body -> ch.request(cmd, body, timeoutMs = 12_000) },
@@ -132,15 +168,32 @@ class BunkerService : Service() {
             }
             outcome.error?.let { post("A request couldn't be served: $it") }
             if (outcome.taken > 0) post("Signed ${outcome.taken} request${if (outcome.taken == 1) "" else "s"}; listening")
+            retryLater(reqs)
         } catch (e: Exception) {
             KeyClient.log("bunker: serve failed: ${e.message}")
             post("The KEY couldn't be reached; listening")
+            retryLater(reqs)
         }
+    }
+
+    /** Requests the KEY did not take (busy, locked, out of reach): tried again in 5 s, for a minute from arrival. */
+    private fun retryLater(reqs: List<Pair<String, ByteArray>>) {
+        val now = System.currentTimeMillis()
+        val keep = reqs.filter { (id, _) -> seen[id] == null && now - (arrived[id] ?: now) < 60_000 }
+        for ((id, _) in reqs) if (keep.none { it.first == id }) arrived.remove(id)
+        if (keep.isEmpty() || !scope.isActive) return
+        KeyClient.log("bunker: ${keep.size} request(s) kept for another try")
+        scope.launch { delay(5000); for (r in keep) queue.trySend(r) }
     }
 
     // ---- relays
 
     private fun connect(i: Bunker.Info) {
+        // Listening again (the KEY's keys changed): the old sockets go first.
+        val old = sockets.toList()
+        sockets.clear()
+        old.forEach { it.cancel() }
+        listening = i.all
         val since = System.currentTimeMillis() / 1000 - 10
         val authors = JSONArray(i.all)
         val filter = """{"kinds":[24133],"#p":${authors},"since":$since}"""
@@ -149,21 +202,24 @@ class BunkerService : Service() {
             val ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(req) }
                 override fun onMessage(webSocket: WebSocket, text: String) { onRelay(text) }
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { KeyClient.log("bunker: relay $url dropped (${t.message}); will reconnect") ; reconnect(url, req) }
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (!sockets.remove(webSocket)) return        // cancelled by us: listening again, or stopping
+                    KeyClient.log("bunker: a relay dropped (${t.javaClass.simpleName}); will reconnect"); reconnect(url, req, i.all)
+                }
             })
             sockets.add(ws)
         }
     }
 
-    private fun reconnect(url: String, req: String) {
+    private fun reconnect(url: String, req: String, keys: List<String>) {
         if (!scope.isActive) return
         scope.launch {
             delay(5000)
-            if (!scope.isActive) return@launch
+            if (!scope.isActive || listening != keys) return@launch       // stopped, or listening for other keys now
             val ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(req) }
                 override fun onMessage(webSocket: WebSocket, text: String) { onRelay(text) }
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { reconnect(url, req) }
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { if (sockets.remove(webSocket)) reconnect(url, req, keys) }
             })
             sockets.add(ws)
         }
@@ -175,7 +231,7 @@ class BunkerService : Service() {
         val ev = j.optJSONObject(2) ?: return
         if (ev.optInt("kind") != 24133) return
         val id = ev.optString("id")
-        if (id.isEmpty() || seen[id] != null) return
+        if (id.isEmpty() || seen[id] != null || arrived.putIfAbsent(id, System.currentTimeMillis()) != null) return
         queue.trySend(id to ev.toString().toByteArray(Charsets.UTF_8))
     }
 
@@ -196,6 +252,8 @@ class BunkerService : Service() {
                     val a = try { JSONArray(text) } catch (e: Exception) { return }
                     if (a.optString(0) == "OK" && a.optString(1) == id) ok.trySend(a.optBoolean(2))
                 }
+                // A relay that cannot be reached answers "no" at once, so it does not hold the others up.
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { ok.trySend(false) }
             })
         }
         return try {
@@ -208,8 +266,9 @@ class BunkerService : Service() {
 
     override fun onDestroy() {
         running = false
-        sockets.forEach { it.cancel() }
+        val old = sockets.toList()
         sockets.clear()
+        old.forEach { it.cancel() }
         scope.cancel()
         super.onDestroy()
     }
