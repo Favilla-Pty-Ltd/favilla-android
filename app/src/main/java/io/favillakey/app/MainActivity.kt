@@ -89,6 +89,10 @@ class MainActivity : ComponentActivity() {
         Demo.mode = if (BuildConfig.DEBUG) intent.getStringExtra("demo") else null
         if (Demo.mode?.startsWith("x-signer") == true) {
             // A sample run of the sheet another Nostr app opens (firmware issue #181).
+            // The sheet is disabled in the manifest until the owner turns it on; a sample run (debug builds only)
+            // enables it to draw it. Signer.settle puts it back at the app's next ordinary start.
+            packageManager.setComponentEnabledSetting(android.content.ComponentName(this, NostrSignActivity::class.java),
+                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, android.content.pm.PackageManager.DONT_KILL_APP)
             startActivity(Intent(this, NostrSignActivity::class.java).putExtra("demo", Demo.mode))
             finish()
             return
