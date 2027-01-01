@@ -79,6 +79,8 @@ class BunkerService : Service() {
             return s.up.get() > 0
         }
         val running: Boolean get() = live != null
+        /** The KEY's relays as the service last heard them; empty when it is not running. */
+        val relays: List<String> get() = live?.info?.relays ?: emptyList()
         fun start(ctx: Context) {
             Store.bunkerOn = true
             androidx.core.content.ContextCompat.startForegroundService(ctx, Intent(ctx, BunkerService::class.java))

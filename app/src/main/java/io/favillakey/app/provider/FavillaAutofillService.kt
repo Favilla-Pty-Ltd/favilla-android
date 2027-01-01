@@ -234,8 +234,11 @@ class FavillaAutofillService : AutofillService() {
             }
             form.bunker?.let { box ->
                 // A box for a bunker link: its own row, which opens the sheet to make one on the KEY.
+                // The name the KEY shows: a page's address from a browser Favilla can check, else the app's own
+                // name as Android gives it. Never a guess from what the page says.
+                val named = if (domain != null && trustedBrowser(this, pkg)) site else label
                 val openLink = Intent(this, SheetActivity::class.java).setAction(BUNKER).setPackage(packageName)
-                    .putExtra(SITE, site).putExtra(CALLER, label).putExtra(BOX_ID, box)
+                    .putExtra(SITE, named).putExtra(CALLER, label).putExtra(BOX_ID, box)
                 val linkSender = PendingIntent.getActivity(this, ++code, openLink, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT).intentSender
                 val linkRow = RemoteViews(packageName, R.layout.autofill_row)
                 linkRow.setTextViewText(R.id.autofill_title, "Favilla KEY")

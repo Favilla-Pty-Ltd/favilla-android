@@ -244,26 +244,11 @@ class SheetActivity : ComponentActivity() {
      *  later. False: the phone could not confirm that, so the page says "Open Favilla, then press Continue"
      *  and the owner fills the link with a tap. The link holds the secret: never logged, never stored. */
     private suspend fun bunkerLink(result: Intent): Boolean {
-        val words = io.favillakey.protocol.BunkerLink.Words
-        if (!io.favillakey.app.Parked.SIGN_FOR_OTHER_APPS || !Store.bunkerOn) throw KeyFailure(words.TURN_ON)
         val box = intent.getParcelableExtra(FavillaAutofillService.BOX_ID, AutofillId::class.java) ?: throw KeyFailure("The request from the phone couldn't be read.")
-        val name = io.favillakey.protocol.BunkerLink.label(site)
-        // One connection from BUNKER_INFO to BUNKER_MINT_RESULT: a disconnect wipes the held link.
-        val made = KeyClient.session(this) { ch, hello ->
-            if (!hello.isNostr) throw KeyFailure(words.NOT_NOSTR)
-            phase = 1
-            io.favillakey.protocol.BunkerLink.mint({ cmd, body -> ch.request(cmd, body, timeoutMs = 6000) }, name) { shown ->
-                linkLine = if (shown) words.PRESS else words.PRESS_MENU
-            }
-        }
-        val url = io.favillakey.protocol.BunkerLink.url(made.bunkerKey, made.info.relays, made.secret) ?: throw KeyFailure("The KEY's link couldn't be put together. Try again.")
-        KeyClient.log("sheet: a sign-in link was allowed on the KEY (${made.info.relays.size} relay(s) in it)")
-        linkLine = words.LISTENING
-        // Listen before the text goes in. The relay service is a foreground service, so it carries on behind the app.
-        val info = if (made.bunkerKey in made.info.all) made.info else made.info.copy(keys = (made.info.keys ?: emptyList()) + made.bunkerKey)
-        if (!io.favillakey.app.BunkerService.running) { io.favillakey.app.BunkerService.start(this); for (i in 0 until 20) { if (io.favillakey.app.BunkerService.running) break; delay(100) } }
-        val heard = io.favillakey.app.BunkerService.listenFor(info)
-        KeyClient.log("sheet: " + if (heard) "listening for the link's key before it is filled" else "could not confirm listening; asking the owner to open Favilla")
+        phase = 1
+        val link = io.favillakey.app.BunkerLinkWork.make(this, site) { linkLine = it }
+        val url = link.url
+        val heard = link.heard
         @Suppress("DEPRECATION")
         val data = Dataset.Builder()
         @Suppress("DEPRECATION")

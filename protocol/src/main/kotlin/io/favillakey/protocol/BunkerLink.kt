@@ -15,15 +15,45 @@ package io.favillakey.protocol
 
 object BunkerLink {
     /** The name the KEY shows under NEW APP: printable ASCII, 1 to 23 bytes, with a letter or digit.
-     *  A site's host is used as it is; anything else falls back to "Nostr app". */
+     *  A site's host is used as it is. With nothing usable the KEY shows "New app": the name is what the
+     *  owner typed or what Android said, never a guess. */
     fun label(site: String): String {
-        var s = site.trim().lowercase()
-        for (p in listOf("https://", "http://")) if (s.startsWith(p)) s = s.substring(p.length)
-        val cut = s.indexOfFirst { it == '/' || it == '?' || it == '#' }
-        if (cut >= 0) s = s.substring(0, cut)
-        if (s.startsWith("www.")) s = s.substring(4)
-        val short = s.filter { it.code in 0x21..0x7E }.take(23)
-        return if (short.any { it in 'a'..'z' || it in '0'..'9' }) short else "Nostr app"
+        var s = site.trim()
+        // An address is cut down to its host, lower case. A name is kept as it was typed.
+        if (s.contains('.') && !s.contains(' ')) {
+            s = s.lowercase()
+            for (p in listOf("https://", "http://")) if (s.startsWith(p)) s = s.substring(p.length)
+            val cut = s.indexOfFirst { it == '/' || it == '?' || it == '#' }
+            if (cut >= 0) s = s.substring(0, cut)
+            if (s.startsWith("www.")) s = s.substring(4)
+        }
+        val short = s.filter { it.code in 0x20..0x7E }.replace(Regex(" +"), " ").trim().take(23).trim()
+        return if (short.any { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }) short else "New app"
+    }
+
+    // ---- which relays go into the link
+
+    /** How one relay answered the last time it was asked. ms null: it did not answer. at: unix seconds. */
+    data class RelayCheck(val ms: Int?, val at: Long, val why: String = "")
+    const val CHECK_AGE = 6 * 3600L
+
+    /** The best three relays for a new link: those that answered, fastest first; then those never asked
+     *  (or asked over six hours ago), in the KEY's order; then those that failed, so a link is never left
+     *  with none. The phone listens on every one of the KEY's relays whatever this picks, so an app
+     *  connected earlier is still heard on a slow relay it was given. */
+    fun pick(relays: List<String>, checks: Map<String, RelayCheck>, now: Long = System.currentTimeMillis() / 1000, count: Int = 3): List<String> {
+        val all = relays.filter { it.startsWith("wss://") }
+        fun fresh(r: String) = checks[r]?.takeIf { now - it.at <= CHECK_AGE }
+        val good = all.filter { fresh(it)?.ms != null }.sortedBy { fresh(it)?.ms ?: 0 }
+        val unknown = all.filter { fresh(it) == null }
+        val bad = all.filter { val c = fresh(it); c != null && c.ms == null }
+        return (good + unknown + bad).take(count)
+    }
+
+    /** One line for the log: each relay by name and how it answered. */
+    fun checkLine(found: Map<String, RelayCheck>): String = found.keys.sorted().joinToString("; ") { r ->
+        val host = r.removePrefix("wss://")
+        found[r]?.ms?.let { "$host $it ms" } ?: "$host failed (${found[r]?.why.orEmpty()})"
     }
 
     private fun hex(s: String, n: Int) = s.length == n && s.all { it in '0'..'9' || it in 'a'..'f' }
@@ -100,7 +130,8 @@ object BunkerLink {
         const val PRESS_MENU = "Go back to the KEY's home page, then press ENTER"
         const val LISTENING = "Getting ready to hear the app"
         const val KEY_SHOWS = "Your KEY shows NEW APP and this name. ENTER allows it, BACK declines."
-        const val WHAT_IT_IS = "The app will be able to sign as you and read your messages, through your KEY, until you remove it."
+        /** KEY 11kk: a new app can sign and cannot read messages until the owner turns that on. */
+        const val WHAT_IT_IS = "It will be able to ask your KEY to sign as you. It cannot read your messages unless you turn that on."
         const val NOT_NOSTR = "Your KEY has to be in NOSTR over Bluetooth for this. On the KEY, switch to NOSTR, then try again."
         const val LOCKED = "Your KEY is locked. Enter the NOSTR PIN on the KEY, then try again."
         const val DECLINED = "Declined on the KEY. Nothing was made."
@@ -110,5 +141,9 @@ object BunkerLink {
         fun openFirstWhy(device: String) =
             "The link is made, but Favilla could not confirm that this $device will be woken when the app connects. Fill the link, open Favilla, then go back and press Continue."
         const val FILL = "FILL THE LINK"
+        const val COPY = "COPY THE LINK"
+        const val COPY_WHY = "For a box Favilla's row does not show under. The link is copied for 2 minutes and is not kept. Paste it into the app's bunker box."
+        const val MAKE = "MAKE A SIGN-IN LINK"
+        const val NAME_ASK = "What is the app called? Your KEY shows this name when it asks."
     }
 }

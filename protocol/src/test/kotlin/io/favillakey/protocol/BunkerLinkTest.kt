@@ -14,9 +14,12 @@ class BunkerLinkTest {
 
     @Test fun theNameTheKeyShows() {
         assertEquals("coracle.social", BunkerLink.label("https://www.Coracle.social/login?x=1"))
-        assertEquals("Nostr app", BunkerLink.label("  "))
+        assertEquals("New app", BunkerLink.label("  "))
+        assertEquals("New app", BunkerLink.label(""))
+        assertEquals("Amethyst", BunkerLink.label("Amethyst"))
+        assertEquals("Nostr Vault", BunkerLink.label("  Nostr   Vault "))
         assertEquals("n", BunkerLink.label("ünï"))
-        assertEquals("Nostr app", BunkerLink.label("...."))
+        assertEquals("New app", BunkerLink.label("...."))
         assertEquals("a-very-long-subdomain.o", BunkerLink.label("a-very-long-subdomain.of.example.com"))
         assertEquals("0e636f7261636c652e736f6369616c", SignerMint.mintBody("coracle.social".toByteArray()).hex())
     }
@@ -76,5 +79,18 @@ class BunkerLinkTest {
         assertTrue(why(MintKey(listOf(allowed), mint = 0x0C)).contains("16 apps"))
         assertEquals("Open Favilla, then press Continue", BunkerLink.Words.OPEN_FIRST)
         assertEquals("Sign-in link for a Nostr app", BunkerLink.Words.ROW)
+    }
+
+    @Test fun theBestThreeRelays() {
+        val rs = listOf("wss://a.example", "wss://b.example", "wss://c.example", "wss://d.example", "wss://e.example")
+        fun ck(ms: Int?, at: Long = 1000) = BunkerLink.RelayCheck(ms, at)
+        assertEquals(listOf("wss://e.example", "wss://c.example", "wss://d.example"),
+            BunkerLink.pick(rs, mapOf("wss://a.example" to ck(900), "wss://b.example" to ck(null), "wss://c.example" to ck(120), "wss://d.example" to ck(300), "wss://e.example" to ck(50)), now = 1000))
+        assertEquals(listOf("wss://c.example", "wss://d.example", "wss://e.example"),
+            BunkerLink.pick(rs, mapOf("wss://a.example" to ck(null), "wss://b.example" to ck(null), "wss://c.example" to ck(400)), now = 1000))
+        assertEquals(listOf("wss://a.example", "wss://b.example"), BunkerLink.pick(rs.take(2), mapOf("wss://a.example" to ck(null), "wss://b.example" to ck(null)), now = 1000))
+        assertEquals(rs.take(3), BunkerLink.pick(rs, emptyMap(), now = 1000))                       // never a link with none
+        assertEquals(rs.take(3), BunkerLink.pick(rs, mapOf("wss://e.example" to ck(50, 1000)), now = 1000 + 7 * 3600))
+        assertEquals("It will be able to ask your KEY to sign as you. It cannot read your messages unless you turn that on.", BunkerLink.Words.WHAT_IT_IS)
     }
 }

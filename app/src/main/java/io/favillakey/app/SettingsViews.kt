@@ -294,6 +294,7 @@ private fun SignForOtherApps(m: AppModel) {
             if (bunker) { BunkerService.stop(ctx); bunker = false } else { BunkerService.start(ctx); bunker = true }
         }
         Text(if (bunker) "On. Keep the KEY in NOSTR over Bluetooth and nearby." else "Off.", style = Brand.small, color = c.brass, modifier = Modifier.padding(top = 10.dp))
+        if (bunker || m.demo == "settings-link") MakeLink(m)
         Text("A test. It serves requests while Favilla has been opened, and Android stops it after six hours in a day.", style = Brand.small, color = c.faint, modifier = Modifier.padding(top = 12.dp))
     }
 }
@@ -324,6 +325,52 @@ private fun LogPage(m: AppModel) {
         Text("What the app's links to the KEY did, and what each sign-in box said of itself. Timings and statuses, never a password.", style = Brand.small, color = c.grey, modifier = Modifier.padding(horizontal = 4.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.card).padding(14.dp)) {
             Text(if (lines.isEmpty()) "Nothing yet." else lines.joinToString("\n"), style = Brand.font(12), color = c.ink)
+        }
+    }
+}
+
+/** A sign-in link for another Nostr app, made here and copied (firmware issue #189): for a box Favilla's
+ *  Autofill row does not show under. The link is held in this page's memory until COPY and never stored. */
+@Composable
+private fun MakeLink(m: AppModel) {
+    val c = Brand.c
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val words = io.favillakey.protocol.BunkerLink.Words
+    var name by remember { mutableStateOf(if (m.demo == "settings-link") "Amethyst" else "") }
+    var line by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var link by remember { mutableStateOf<String?>(if (m.demo == "settings-link") "" else null) }
+    var heard by remember { mutableStateOf(true) }
+    var copied by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+        Text(words.ROW, style = Brand.font(15, FontWeight.SemiBold), color = c.ink)
+        Text(words.COPY_WHY, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 6.dp, bottom = 10.dp))
+        val held = link
+        if (held != null) {
+            if (!heard) Text(words.openFirstWhy("phone"), style = Brand.small, color = c.ink, modifier = Modifier.padding(bottom = 10.dp))
+            BrandButton(if (copied) "COPIED" else words.COPY) { if (held.isNotEmpty()) m.copyLink(held); copied = true }
+            Text(words.WHAT_IT_IS, style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 10.dp))
+            Text("Done", style = Brand.font(15), color = c.brass, modifier = Modifier.clickable { link = null; copied = false; name = "" }.padding(vertical = 10.dp))
+        } else {
+            Text(words.NAME_ASK, style = Brand.small, color = c.grey)
+            androidx.compose.foundation.text.BasicTextField(name, { name = it.take(40) }, singleLine = true, enabled = line == null,
+                textStyle = Brand.font(18, FontWeight.SemiBold).copy(color = c.ink), cursorBrush = androidx.compose.ui.graphics.SolidColor(c.brass),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(RoundedCornerShape(12.dp)).background(c.bg).padding(14.dp))
+            val working = line
+            if (working != null) Text(working, style = Brand.font(15, FontWeight.SemiBold), color = c.ink, modifier = Modifier.padding(vertical = 8.dp))
+            else BrandButton(words.MAKE, filled = false) {
+                failure = null; line = words.CONNECTING
+                scope.launch {
+                    try {
+                        val made = io.favillakey.app.BunkerLinkWork.make(ctx, name) { line = it }
+                        heard = made.heard; link = made.url
+                    } catch (e: io.favillakey.protocol.KeyFailure) { failure = e.text }
+                    catch (e: Exception) { failure = "Something went wrong (${e.javaClass.simpleName})." }
+                    line = null
+                }
+            }
+            failure?.let { Text(it, style = Brand.small, color = c.danger, modifier = Modifier.padding(top = 8.dp)) }
         }
     }
 }
