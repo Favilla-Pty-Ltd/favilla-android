@@ -81,7 +81,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 class SheetActivity : ComponentActivity() {
-    enum class Purpose { Password, PasskeySignIn, PasskeyCreate, SavePassword, Code }
+    enum class Purpose { Password, PasskeySignIn, PasskeyCreate, SavePassword, Code, BunkerLink }
 
     private var purpose by mutableStateOf(Purpose.Password)
     private var site by mutableStateOf("")
@@ -94,7 +94,12 @@ class SheetActivity : ComponentActivity() {
     private var creating = false
     private var answered = false
     /** Opened from a password box by Android Autofill (FavillaAutofillService): the login goes into the two boxes. */
-    private val autofill: Boolean get() = intent.action == FavillaAutofillService.FILL || intent.action == FavillaAutofillService.CODE
+    private val autofill: Boolean get() = intent.action == FavillaAutofillService.FILL || intent.action == FavillaAutofillService.CODE || intent.action == FavillaAutofillService.BUNKER
+    /** A bunker link (firmware issue #189): the line under the steps, and the link held until the owner
+     *  fills it when the phone could not confirm it is listening. Never logged, never stored. */
+    private var linkLine by mutableStateOf(io.favillakey.protocol.BunkerLink.Words.PRESS)
+    private var heldLink: Intent? = null
+    private var openFirst by mutableStateOf(false)
 
     private val askBluetooth = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
         if (got.values.all { it }) start() else failure = BleLink.NOT_ALLOWED
@@ -154,7 +159,7 @@ class SheetActivity : ComponentActivity() {
     /** Fill in the sheet's heading before anything is asked of the KEY. */
     private fun describe() {
         if (autofill) {
-            purpose = if (intent.action == FavillaAutofillService.CODE) Purpose.Code else Purpose.Password
+            purpose = when (intent.action) { FavillaAutofillService.CODE -> Purpose.Code; FavillaAutofillService.BUNKER -> Purpose.BunkerLink; else -> Purpose.Password }
             site = intent.getStringExtra(FavillaAutofillService.SITE).orEmpty()
             caller = intent.getStringExtra(FavillaAutofillService.CALLER).orEmpty()
             if (site.isEmpty()) failure = "The request from the phone couldn't be read."
@@ -199,6 +204,15 @@ class SheetActivity : ComponentActivity() {
         job = scope.launch {
             try {
                 val result = Intent()
+                if (purpose == Purpose.BunkerLink) {
+                    if (!bunkerLink(result)) return@launch          // the owner fills it from the page
+                    phase = 2
+                    answered = true
+                    setResult(Activity.RESULT_OK, result)
+                    delay(450)
+                    finish()
+                    return@launch
+                }
                 KeyClient.session(this@SheetActivity) { ch, hello ->
                     if (hello.life == 1) throw KeyFailure("Your KEY is locked. Enter the VAULT PIN on the KEY, then try again.")
                     if (!hello.isVault) throw KeyFailure("Your KEY is in ${AppChannel.lifeName(hello.life)}. Sign-ins need its VAULT side: restart the KEY and choose VAULT.")
@@ -208,6 +222,7 @@ class SheetActivity : ComponentActivity() {
                         Purpose.PasskeyCreate -> passkeyCreate(ch, result)
                         Purpose.SavePassword -> savePassword(ch, result)
                         Purpose.Code -> code(ch, result)
+                        Purpose.BunkerLink -> {}
                     }
                 }
                 phase = 2
@@ -222,6 +237,51 @@ class SheetActivity : ComponentActivity() {
                 failure = "Something went wrong (${e.javaClass.simpleName})."
             }
         }
+    }
+
+    /** A new bunker link from the KEY into the box Autofill named (firmware issue #189). The phone listens
+     *  for the link's new bunker key before the text goes in: the other app can send its `connect` a second
+     *  later. False: the phone could not confirm that, so the page says "Open Favilla, then press Continue"
+     *  and the owner fills the link with a tap. The link holds the secret: never logged, never stored. */
+    private suspend fun bunkerLink(result: Intent): Boolean {
+        val words = io.favillakey.protocol.BunkerLink.Words
+        if (!io.favillakey.app.Parked.SIGN_FOR_OTHER_APPS || !Store.bunkerOn) throw KeyFailure(words.TURN_ON)
+        val box = intent.getParcelableExtra(FavillaAutofillService.BOX_ID, AutofillId::class.java) ?: throw KeyFailure("The request from the phone couldn't be read.")
+        val name = io.favillakey.protocol.BunkerLink.label(site)
+        // One connection from BUNKER_INFO to BUNKER_MINT_RESULT: a disconnect wipes the held link.
+        val made = KeyClient.session(this) { ch, hello ->
+            if (!hello.isNostr) throw KeyFailure(words.NOT_NOSTR)
+            phase = 1
+            io.favillakey.protocol.BunkerLink.mint({ cmd, body -> ch.request(cmd, body, timeoutMs = 6000) }, name) { shown ->
+                linkLine = if (shown) words.PRESS else words.PRESS_MENU
+            }
+        }
+        val url = io.favillakey.protocol.BunkerLink.url(made.bunkerKey, made.info.relays, made.secret) ?: throw KeyFailure("The KEY's link couldn't be put together. Try again.")
+        KeyClient.log("sheet: a sign-in link was allowed on the KEY (${made.info.relays.size} relay(s) in it)")
+        linkLine = words.LISTENING
+        // Listen before the text goes in. The relay service is a foreground service, so it carries on behind the app.
+        val info = if (made.bunkerKey in made.info.all) made.info else made.info.copy(keys = (made.info.keys ?: emptyList()) + made.bunkerKey)
+        if (!io.favillakey.app.BunkerService.running) { io.favillakey.app.BunkerService.start(this); for (i in 0 until 20) { if (io.favillakey.app.BunkerService.running) break; delay(100) } }
+        val heard = io.favillakey.app.BunkerService.listenFor(info)
+        KeyClient.log("sheet: " + if (heard) "listening for the link's key before it is filled" else "could not confirm listening; asking the owner to open Favilla")
+        @Suppress("DEPRECATION")
+        val data = Dataset.Builder()
+        @Suppress("DEPRECATION")
+        run { data.setValue(box, AutofillValue.forText(url)) }
+        result.putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, data.build())
+        if (heard) return true
+        heldLink = result
+        openFirst = true
+        return false
+    }
+
+    /** The owner read "Open Favilla, then press Continue" and fills the link. */
+    private fun fillHeldLink() {
+        val r = heldLink ?: return
+        heldLink = null
+        answered = true
+        setResult(Activity.RESULT_OK, r)
+        finish()
     }
 
     /** A one-time code from the KEY, straight into the box (or the row of single-digit boxes) Autofill named. */
@@ -365,6 +425,9 @@ class SheetActivity : ComponentActivity() {
             name.startsWith("x-create") -> { purpose = Purpose.PasskeyCreate; phase = 1 }
             name.startsWith("x-save") -> { purpose = Purpose.SavePassword; phase = 1; change = name.endsWith("change") }
             name.startsWith("x-code") -> { purpose = Purpose.Code; phase = 1 }
+            name.startsWith("x-bunker-open") -> { purpose = Purpose.BunkerLink; site = "coracle.social"; phase = 1; openFirst = true }
+            name.startsWith("x-bunker-failed") -> { purpose = Purpose.BunkerLink; site = "coracle.social"; failure = io.favillakey.protocol.BunkerLink.Words.NOT_NOSTR }
+            name.startsWith("x-bunker") -> { purpose = Purpose.BunkerLink; site = "coracle.social"; phase = 1 }
             name.startsWith("x-failed") -> { purpose = Purpose.Password; failure = AppChannel.fillStatusText(0x03) }
             name.startsWith("x-waiting") -> { purpose = Purpose.Password; phase = 1 }
             else -> { purpose = Purpose.Password; phase = 0 }
@@ -379,24 +442,26 @@ class SheetActivity : ComponentActivity() {
         val c = Brand.c
         val failed = failure
         val headline = when {
-            failed != null -> when (purpose) { Purpose.PasskeyCreate -> "No passkey made"; Purpose.SavePassword -> "Not saved"; Purpose.Code -> "No code filled"; else -> "Not signed in" }
-            phase == 2 -> when (purpose) { Purpose.PasskeyCreate -> "Passkey made"; Purpose.SavePassword -> "Saved on your KEY"; Purpose.Code -> "Code filled"; else -> "Signed in" }
-            phase == 1 -> when (purpose) { Purpose.Password -> "Choose the login on your KEY"; Purpose.SavePassword -> "Hold ENTER on your KEY"; Purpose.Code -> "Choose the code on your KEY"; else -> "Approve on your KEY" }
+            failed != null -> when (purpose) { Purpose.PasskeyCreate -> "No passkey made"; Purpose.SavePassword -> "Not saved"; Purpose.Code -> "No code filled"; Purpose.BunkerLink -> "No link made"; else -> "Not signed in" }
+            phase == 2 -> when (purpose) { Purpose.PasskeyCreate -> "Passkey made"; Purpose.SavePassword -> "Saved on your KEY"; Purpose.Code -> "Code filled"; Purpose.BunkerLink -> "Link filled"; else -> "Signed in" }
+            phase == 1 -> when (purpose) { Purpose.Password -> "Choose the login on your KEY"; Purpose.SavePassword -> "Hold ENTER on your KEY"; Purpose.Code -> "Choose the code on your KEY"; Purpose.BunkerLink -> if (openFirst) io.favillakey.protocol.BunkerLink.Words.OPEN_FIRST else io.favillakey.protocol.BunkerLink.Words.TITLE; else -> "Approve on your KEY" }
             else -> "Connecting to your KEY"
         }
-        val label = when (purpose) { Purpose.PasskeyCreate -> "MAKING A PASSKEY FOR"; Purpose.SavePassword -> "SAVING A PASSWORD FOR"; Purpose.Code -> "ONE-TIME CODE FOR"; else -> "SIGNING IN TO" }
+        val label = when (purpose) { Purpose.PasskeyCreate -> "MAKING A PASSKEY FOR"; Purpose.SavePassword -> "SAVING A PASSWORD FOR"; Purpose.Code -> "ONE-TIME CODE FOR"; Purpose.BunkerLink -> "NEW APP"; else -> "SIGNING IN TO" }
         val second = when (purpose) {
             Purpose.Password -> "Pick the login on the KEY, press ENTER"
             Purpose.PasskeySignIn -> "Check the site on the KEY, press to sign in"
             Purpose.PasskeyCreate -> "Check the site on the KEY, press to make it"
             Purpose.SavePassword -> if (change) "CHANGE ENTRY on the KEY: hold ENTER" else "NEW ENTRY on the KEY: hold ENTER"
             Purpose.Code -> "Pick the code on the KEY, press ENTER"
+            Purpose.BunkerLink -> if (linkLine == io.favillakey.protocol.BunkerLink.Words.LISTENING) "Allowed on your KEY" else linkLine
         }
         val who = caller.ifEmpty { "The app" }
         val third = when (purpose) {
             Purpose.PasskeyCreate -> "The site saves your passkey"
             Purpose.SavePassword -> if (change) "The old password is kept as an (old) copy" else "Favilla offers it at your next sign-in"
             Purpose.Code -> "The phone fills in the code"
+            Purpose.BunkerLink -> "The link goes into the box"
             // A passkey sign-in can be for a browser on another device that handed it to
             // this phone, so the line names no app (firmware issue #135).
             Purpose.PasskeySignIn -> "The site signs you in"
@@ -410,16 +475,21 @@ class SheetActivity : ComponentActivity() {
             Text(headline, style = Brand.headline, color = c.ink)
             Card {
                 SectionLabel(label, color = c.grey)
-                Text(site.ifEmpty { "this app" }, style = Brand.font(30, FontWeight.Bold), color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                Text(if (purpose == Purpose.BunkerLink) io.favillakey.protocol.BunkerLink.label(site) else site.ifEmpty { "this app" }, style = Brand.font(30, FontWeight.Bold), color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
                 if (caller.isNotEmpty()) Text("Asked by $caller", style = Brand.small, color = c.grey, modifier = Modifier.padding(top = 2.dp))
             }
             if (failed != null) {
                 Text(failed, style = Brand.body, color = c.danger)
                 BrandButton("CLOSE", filled = false) { close() }
+            } else if (purpose == Purpose.BunkerLink && openFirst) {
+                Text(io.favillakey.protocol.BunkerLink.Words.openFirstWhy("phone"), style = Brand.body, color = c.grey)
+                BrandButton(io.favillakey.protocol.BunkerLink.Words.FILL) { fillHeldLink() }
             } else {
                 Column {
                     StepRow(if (phase >= 1) "Connected to your KEY" else "Connecting to your KEY", if (phase >= 1) StepState.Done else StepState.Doing)
-                    StepRow(second, if (phase >= 2) StepState.Done else if (phase == 1) StepState.Doing else StepState.Waiting)
+                    val listening = purpose == Purpose.BunkerLink && linkLine == io.favillakey.protocol.BunkerLink.Words.LISTENING
+                    StepRow(second, if (phase >= 2 || listening) StepState.Done else if (phase == 1) StepState.Doing else StepState.Waiting)
+                    if (purpose == Purpose.BunkerLink) StepRow(io.favillakey.protocol.BunkerLink.Words.LISTENING, if (phase >= 2) StepState.Done else if (listening) StepState.Doing else StepState.Waiting)
                     StepRow(third, if (phase >= 2) StepState.Done else StepState.Waiting)
                 }
                 if (phase == 1) Text(
@@ -429,6 +499,7 @@ class SheetActivity : ComponentActivity() {
                         Purpose.PasskeyCreate -> "The KEY shows the site. Press ENTER there to make the passkey."
                         Purpose.SavePassword -> "The KEY shows the entry. Hold ENTER there to save it."
                         Purpose.Code -> "The KEY shows the code for this site. Press ENTER there."
+                        Purpose.BunkerLink -> io.favillakey.protocol.BunkerLink.Words.KEY_SHOWS + " " + io.favillakey.protocol.BunkerLink.Words.WHAT_IT_IS
                     },
                     style = Brand.small, color = c.grey,
                 )
