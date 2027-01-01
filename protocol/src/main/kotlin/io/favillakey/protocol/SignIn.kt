@@ -161,6 +161,78 @@ object SignIn {
         private fun trim() { val t = now(); held.entries.removeAll { t - it.value.first >= 60_000 } }
     }
 
+    // MARK: - A code the KEY scanned itself (KEY 11js, 1 Jan 2027)
+
+    /** BUNKER_SCANNED, no body: the owner pointed the KEY's own camera at another app's code in Bluetooth
+     *  mode and pressed ENTER there; the phone finishes it. Asked when a nudge has NUDGE_SCANNED set in its
+     *  third byte, before the next 0x3C poll, and once after each connect in case the nudge was missed. */
+    const val C_SCANNED = 0x62
+    /** Encrypted: [state]; 0x01 then [n][name][client pubkey 32][bunker key 32][count 1 to 3] and [len][url] each. */
+    const val R_SCANNED = 0xCA
+    const val NUDGE_SCANNED = 0x08
+
+    /** The app the KEY let in: its name as the code gave it, its client key, the bunker key the KEY made
+     *  for it, and the relays the code named (where its answer goes and where it will ask from). */
+    data class Scanned(val name: String, val client: String, val bunkerKey: String, val relays: List<String>)
+
+    sealed class ScannedAnswer {
+        /** 0x00: the KEY is not ready yet. Ask again in a second. */
+        object NotReady : ScannedAnswer()
+        /** 0x04: nothing for this install. */
+        object None : ScannedAnswer()
+        class Ready(val app: Scanned) : ScannedAnswer()
+    }
+
+    /** The decrypted 0xCA body, or null when it is not one. Relays that are not wss:// are refused. */
+    fun parseScanned(b: ByteArray): ScannedAnswer? {
+        if (b.isEmpty()) return null
+        when (b.u8(0)) {
+            0x00 -> return if (b.size == 1) ScannedAnswer.NotReady else null
+            0x04 -> return if (b.size == 1) ScannedAnswer.None else null
+            0x01 -> {}
+            else -> return null
+        }
+        if (b.size < 2) return null
+        val n = b.u8(1)
+        var off = 2
+        if (off + n + 65 > b.size) return null
+        val name = String(b, off, n, Charsets.UTF_8).filter { it.code >= 0x20 && it.code != 0x7F }.trim().take(40); off += n
+        val client = b.copyOfRange(off, off + 32).hex(); off += 32
+        val bunkerKey = b.copyOfRange(off, off + 32).hex(); off += 32
+        val count = b.u8(off); off += 1
+        if (count < 1 || count > 3) return null
+        val relays = ArrayList<String>()
+        repeat(count) {
+            if (off >= b.size) return null
+            val len = b.u8(off); off += 1
+            if (off + len > b.size) return null
+            val url = String(b, off, len, Charsets.UTF_8).trim().trimEnd('/'); off += len
+            if (!relayOk.matches(url)) return null
+            if (url !in relays) relays.add(url)
+        }
+        return if (off == b.size) ScannedAnswer.Ready(Scanned(name, client, bunkerKey, relays)) else null
+    }
+
+    /** Ask BUNKER_SCANNED until the KEY has an answer (it says "not ready" while it pairs the app). Null:
+     *  nothing for this install, or a KEY before 11js (it answers 0x07 and never sets the bit). */
+    suspend fun scanned(caller: suspend (Int, ByteArray) -> AppChannel.Answer, tries: Int = 12, pollMs: Long = 1000): Scanned? {
+        repeat(tries) {
+            val a = caller(C_SCANNED, ByteArray(0))
+            if (a.rsp == AppChannel.R_ERR) {
+                val st = a.body.firstOrNull()?.toInt()?.and(0xFF) ?: 0xFF
+                if (st == 0x07) return null
+                throw KeyFailure(Bunker.refusal(st))
+            }
+            when (val p = if (a.rsp == R_SCANNED) parseScanned(a.body) else null) {
+                is ScannedAnswer.Ready -> return p.app
+                is ScannedAnswer.None -> return null
+                is ScannedAnswer.NotReady -> delay(pollMs)
+                null -> throw KeyFailure("The KEY's answer about the app it scanned couldn't be read.")
+            }
+        }
+        return null
+    }
+
     /** The relays to listen on for apps signed in this way, beside the KEY's own: "client|relay,relay"
      *  lines. Kept while the app is paired; dropped when the phone's pairing is forgotten. */
     fun relaysLine(r: Request): String = r.client + "|" + r.relays.joinToString(",")
@@ -174,6 +246,7 @@ object SignIn {
         return out.take(8)
     }
     /** The stored lines with this request's added: one line a client, the newest 16 kept. */
-    fun withRelays(lines: String, r: Request): String =
-        (lines.split('\n').filter { it.length > 65 && !it.startsWith(r.client + "|") } + relaysLine(r)).takeLast(16).joinToString("\n")
+    fun withRelays(lines: String, r: Request): String = withRelays(lines, r.client, r.relays)
+    fun withRelays(lines: String, client: String, relays: List<String>): String =
+        (lines.split('\n').filter { it.length > 65 && !it.startsWith(client.lowercase() + "|") } + (client.lowercase() + "|" + relays.joinToString(","))).takeLast(16).joinToString("\n")
 }

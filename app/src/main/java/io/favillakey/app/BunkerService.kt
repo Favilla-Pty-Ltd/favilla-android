@@ -95,6 +95,7 @@ class BunkerService : Service() {
         /** A reply the NIP-55 sheet collected from the KEY that was not its own: a relay client's, when this
          *  service is on. It is published as it would have been. */
         fun stray(message: String) {
+            ScannedByKey.note(message)
             val s = live ?: return
             val relays = s.info?.let { relaysOf(it) } ?: return
             s.scope.launch { publishTo(listOf(message), relays) }
@@ -202,7 +203,7 @@ class BunkerService : Service() {
                 Bunker.serve(
                     reqs,
                     caller = { cmd, body -> ch.request(cmd, body, timeoutMs = 12_000) },
-                    publish = { msgs -> publishTo(msgs, relaysOf(i)) },
+                    publish = { msgs -> msgs.forEach { ScannedByKey.note(it) }; publishTo(msgs, relaysOf(i)) },
                     deadlineMs = System.currentTimeMillis() + 30_000,
                     seen = { ids -> val now = System.currentTimeMillis(); ids.forEach { seen[it] = now } },
                     log = { KeyClient.log("bunker: $it") },

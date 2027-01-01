@@ -123,6 +123,22 @@ object SignInRun {
         }
     }
 
+    /** The KEY scanned an app's code itself and the phone finished it (ScannedByKey): say what happened. */
+    var byKey by mutableStateOf("")
+    fun scannedByKey(name: String, found: Boolean, published: Boolean, turnedOn: Boolean) {
+        if (busy) return
+        request = null; kept = false
+        val app = name.ifEmpty { "The app" }
+        byKey = if (turnedOn) "Sign for other apps was off. Favilla has turned it on, so this phone can carry the app's requests to your KEY." else ""
+        if (found && published) { after = "$app is signed in. Your KEY scanned its code, and this phone has sent the KEY's answer to the app."; failure = ""; phase = Phase.Done }
+        else {
+            failure = if (!found) "Your KEY scanned $app's code, but its answer was not there to collect. On the KEY, scan the code again."
+                else "Your KEY scanned $app's code and said yes, but none of the app's relays took the answer. Check this phone's internet, then scan the code again on the KEY."
+            phase = Phase.Failed
+        }
+        shown = true
+    }
+
     /** Sample runs (debug builds only, no KEY). */
     fun sample(name: String) {
         request = SignIn.parse("nostrconnect://" + "ab".repeat(32) + "?relay=wss%3A%2F%2Frelay.favillakey.io&secret=sample&name=Nostr%20Vault")
@@ -131,11 +147,12 @@ object SignInRun {
             "signin-ask" -> phase = Phase.Ask
             "signin-key" -> { phase = Phase.Working; line = "Press ENTER on your KEY" }
             "signin-done" -> { phase = Phase.Done; after = "Go back to Nostr Vault. It is signed in." }
+            "signin-scanned" -> { shown = false; scannedByKey("Coracle", found = true, published = true, turnedOn = true) }
             else -> { phase = Phase.Failed; failure = Signer.NOT_NOSTR }
         }
     }
 
-    fun close() { job?.cancel(); job = null; shown = false; request = null; kept = false; failure = ""; after = "" }
+    fun close() { job?.cancel(); job = null; shown = false; request = null; kept = false; failure = ""; after = ""; byKey = "" }
 }
 
 @Composable
@@ -191,12 +208,14 @@ fun SignInScreen() {
                     StepRow("The answer went to the app", StepState.Done)
                 }
                 Text(SignInRun.after, style = Brand.body, color = c.ink)
+                if (SignInRun.byKey.isNotEmpty()) WarnCard("Sign for other apps is now on", SignInRun.byKey)
                 Text("Keep your KEY in NOSTR over Bluetooth while you use the app: it asks your KEY each time it signs.", style = Brand.small, color = c.grey)
                 BrandButton("DONE") { SignInRun.close() }
             }
             SignInRun.Phase.Failed -> {
                 Text(if (r == null) "Not taken" else "Not signed in", style = Simple.title, color = c.ink)
                 Text(SignInRun.failure, style = Brand.body, color = c.danger)
+                if (SignInRun.byKey.isNotEmpty()) Text(SignInRun.byKey, style = Brand.small, color = c.grey)
                 if (r != null && Store.isPaired && Signer.on) BrandButton("TRY AGAIN") { SignInRun.phase = SignInRun.Phase.Ask; SignInRun.failure = "" }
                 BrandButton("CLOSE", filled = false) { SignInRun.close() }
             }

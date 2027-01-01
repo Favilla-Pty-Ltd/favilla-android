@@ -253,7 +253,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() { super.onStart(); inFront = true }
 
     /** Whether AutoFill is on is read from the phone each time the app comes to the front, never remembered. */
-    override fun onResume() { super.onResume(); AutoFillState.refresh(this) }
+    override fun onResume() { super.onResume(); AutoFillState.refresh(this); ScannedByKey.front(this, true) }
+    override fun onPause() { super.onPause(); ScannedByKey.front(this, false) }
 
     override fun onStop() {
         super.onStop()

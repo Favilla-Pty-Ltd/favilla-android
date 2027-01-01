@@ -75,13 +75,17 @@ object NostrLink {
             l.onNotify = c::onNotify
             l.onClosed = {
                 c.linkClosed("The KEY dropped the link.")
-                if (link === l) { link = null; ch = null; state = "Not connected" }
+                if (link === l) { link = null; ch = null; state = "Not connected"; droppedAt = System.currentTimeMillis() }
             }
+            // A code the KEY scanned itself (11js): the nudge says when to ask, and so does every connect.
+            val appCtx = ctx.applicationContext
+            c.onScanned = { ScannedByKey.ask(appCtx, "nudge") }
             val hello = try { c.start(); c.hello() } catch (e: KeyRefused) { throw KeyFailure(AppChannel.statusText(e.status)) }
             Store.lastLife = hello.life
             if (hello.life != 3) throw KeyFailure(if (hello.isVault) VAULT_MODE else NOT_NOSTR_BT)
             link = l; ch = c; state = "Connected"
             KeyClient.log("nostr link: up")
+            ScannedByKey.ask(appCtx, "connected")
             return c
         } catch (e: KeyFailure) {
             l.close()
@@ -91,6 +95,11 @@ object NostrLink {
             throw e
         }
     }
+
+    /** When the link last dropped by itself (the KEY's camera stops Bluetooth while it scans). */
+    @Volatile private var droppedAt = 0L
+    fun droppedAgo(): Long = if (droppedAt == 0L) Long.MAX_VALUE else System.currentTimeMillis() - droppedAt
+    val isUp: Boolean get() = ch != null
 
     // ---- the same kept link, for signing for other apps (NIP-55, firmware issue #181)
 

@@ -54,6 +54,9 @@ class KeyChannel(
      *  #131): bit0 back up, bit1 restore. Only the main app reads it; the sign-in
      *  sheet leaves it alone. */
     @Volatile var vaultAsk: Int = 0
+    /** A nudge said the KEY scanned another app's sign-in code (11js, bit3 of the third byte): the app
+     *  asks BUNKER_SCANNED before its next poll. Called on the notification's thread. */
+    @Volatile var onScanned: (() -> Unit)? = null
 
     /** Feed one notification from 8F1A0006. Any thread. */
     fun onNotify(value: ByteArray) {
@@ -71,6 +74,7 @@ class KeyChannel(
             if (a.rsp == AppChannel.R_NUDGE) {      // unsolicited, counter 0: never an answer to a request
                 val bits = VaultCourier.nudgeAsk(a.body)
                 if (bits != 0) { vaultAsk = vaultAsk or bits; log?.invoke("nudge: vault asks %02x".format(bits)) }
+                if (Bunker.decodeNudge(a.body)?.scanned == true) { log?.invoke("nudge: the KEY scanned an app's code"); onScanned?.invoke() }
                 return
             }
             if (p != null && a.ctr == p.ctr) p.inbox.trySend(a)

@@ -133,4 +133,61 @@ class SignInTest {
         assertEquals(emptyList<String>(), SignIn.extraRelays("junk\n" + client + "|ws://plain.example,javascript:x", own))
         assertEquals(emptyList<String>(), SignIn.extraRelays("", own))
     }
+
+    // ---- a code the KEY scanned itself (KEY 11js): the firmware's worked example, tests/app_chan_vector.py
+
+    private val chCreds = Credentials(ByteArray(32) { it.toByte() }, "0102030405060708".unhex())
+    private val scannedPlain = ("0107436f7261636c65" + "11".repeat(32) + "22".repeat(32) + "02" +
+        "167773733a2f2f72656c61792e6e697034362e636f6d2f" + "1b7773733a2f2f6275636b65742e636f7261636c652e736f6369616c").unhex()
+
+    @Test fun theScannedRequestAndAnswerMatchTheFirmwaresExample() {
+        assertEquals("6201020304050607080b000000799871f3fbb29afd33764ff0e9bcdf09", AppChannel.request(SignIn.C_SCANNED, chCreds, 11, ByteArray(0)).hex())
+        val a = AppChannel.open(("ca01020304050607080b0000004c5ad8465559279f54a7055e73431431f5915b7efdfc4a189ecaac141390a54a1ba1590e276757766363185dd9d94385d99d2df8c54596cc43f62f32ebd47a4e3c48e1146a2e768425729cd82262ecf3c3ee01cc298a77d0e6759ae66190f094f62de86ccc88e4d8d95f1d18b6cc7c16150ded5fa276d513b2d74cef7e23eacf04140f7d79822c4c317d2de1ee").unhex(), chCreds)
+        assertEquals(SignIn.R_SCANNED, a.rsp)
+        assertArrayEquals(scannedPlain, a.body)
+        val app = (SignIn.parseScanned(a.body) as SignIn.ScannedAnswer.Ready).app
+        assertEquals("Coracle", app.name); assertEquals("11".repeat(32), app.client); assertEquals("22".repeat(32), app.bunkerKey)
+        assertEquals(listOf("wss://relay.nip46.com", "wss://bucket.coracle.social"), app.relays)
+        assertTrue(SignIn.R_SCANNED in AppChannel.encrypted); assertFalse(SignIn.C_SCANNED in AppChannel.encryptedRequests)
+    }
+
+    @Test fun aScannedAnswerThatIsNotOneIsRefused() {
+        assertTrue(SignIn.parseScanned(byteArrayOf(0)) is SignIn.ScannedAnswer.NotReady)
+        assertTrue(SignIn.parseScanned(byteArrayOf(4)) is SignIn.ScannedAnswer.None)
+        assertNull(SignIn.parseScanned(ByteArray(0)))
+        assertNull(SignIn.parseScanned(byteArrayOf(0, 0)))
+        assertNull(SignIn.parseScanned(byteArrayOf(9)))
+        assertNull(SignIn.parseScanned(scannedPlain.copyOfRange(0, scannedPlain.size - 1)))           // cut short
+        assertNull(SignIn.parseScanned(scannedPlain + byteArrayOf(0)))                                // bytes left over
+        val head = ("0101" + "41" + "11".repeat(32) + "22".repeat(32)).unhex()
+        assertNull(SignIn.parseScanned(head + byteArrayOf(0)))                                        // no relay
+        assertNull(SignIn.parseScanned(head + byteArrayOf(4)))                                        // four relays
+        assertNull(SignIn.parseScanned(head + byteArrayOf(1, 12) + "ws://a.examp".toByteArray()))    // not wss
+        assertNotNull(SignIn.parseScanned(head + byteArrayOf(1, 15) + "wss://a.example".toByteArray()))
+    }
+
+    @Test fun theNudgeSaysWhenToAsk() {
+        assertTrue(Bunker.decodeNudge(byteArrayOf(1, 0, 0, 0, 1, 0x08, 1))!!.scanned)
+        assertTrue(Bunker.decodeNudge(byteArrayOf(1, 0, 0, 0, 0, 0x0B))!!.scanned)
+        assertFalse(Bunker.decodeNudge(byteArrayOf(1, 0, 0, 0, 1, 0x07, 1))!!.scanned)
+        assertFalse(Bunker.decodeNudge(byteArrayOf(1, 0, 0, 0, 1))!!.scanned)                        // an older KEY's five bytes
+    }
+
+    @Test fun scannedIsAskedUntilTheKeyIsReady() = runBlocking {
+        var n = 0
+        val app = SignIn.scanned({ cmd, body -> assertEquals(0x62, cmd); assertEquals(0, body.size); if (++n < 3) ack(0xCA, byteArrayOf(0)) else ack(0xCA, scannedPlain) }, pollMs = 1)
+        assertEquals("Coracle", app!!.name); assertEquals(3, n)
+        assertNull(SignIn.scanned({ _, _ -> ack(0xCA, byteArrayOf(4)) }, pollMs = 1))                 // nothing for this install
+        assertNull(SignIn.scanned({ _, _ -> ack(0xBF, byteArrayOf(0x07)) }, pollMs = 1))              // a KEY before 11js
+        assertNull(SignIn.scanned({ _, _ -> ack(0xCA, byteArrayOf(0)) }, tries = 3, pollMs = 1))      // never ready
+        try { SignIn.scanned({ _, _ -> ack(0xBF, byteArrayOf(0x05)) }, pollMs = 1); fail() } catch (e: KeyFailure) { assertTrue(e.text.contains("locked")) }
+        try { SignIn.scanned({ _, _ -> ack(0xCA, byteArrayOf(1, 2)) }, pollMs = 1); fail() } catch (e: KeyFailure) { assertTrue(e.text.contains("couldn't be read")) }
+    }
+
+    @Test fun aScannedAppsRelaysAreKeptLikeARequests() {
+        val lines = SignIn.withRelays("", "11".repeat(32), listOf("wss://relay.nip46.com", "wss://bucket.coracle.social"))
+        assertEquals(listOf("wss://relay.nip46.com", "wss://bucket.coracle.social"), SignIn.extraRelays(lines, listOf("wss://relay.favillakey.io")))
+        // scanned again with other relays: its line is replaced
+        assertEquals(listOf("wss://nos.lol"), SignIn.extraRelays(SignIn.withRelays(lines, "11".repeat(32).uppercase(), listOf("wss://nos.lol")), emptyList()))
+    }
 }

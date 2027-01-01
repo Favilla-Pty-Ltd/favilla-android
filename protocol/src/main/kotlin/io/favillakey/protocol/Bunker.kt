@@ -70,7 +70,10 @@ object Bunker {
 
     /** R_NUDGE: [seq u32 LE][replies waiting 1] then, newer KEYs, [vault 1][lock 1].
      *  lock null on an older KEY. */
-    data class Nudge(val seq: Long, val waiting: Int, val vault: Int, val lock: Int?)
+    data class Nudge(val seq: Long, val waiting: Int, val vault: Int, val lock: Int?) {
+        /** 11js: the KEY scanned another app's sign-in code; ask BUNKER_SCANNED before the next poll. */
+        val scanned: Boolean get() = vault and SignIn.NUDGE_SCANNED != 0
+    }
     fun decodeNudge(b: ByteArray): Nudge? {
         if (b.size < 5) return null
         val seq = (b[0].toLong() and 0xFF) or ((b[1].toLong() and 0xFF) shl 8) or ((b[2].toLong() and 0xFF) shl 16) or ((b[3].toLong() and 0xFF) shl 24)
