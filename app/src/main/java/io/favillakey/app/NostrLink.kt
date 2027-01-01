@@ -52,7 +52,7 @@ object NostrLink {
     /** Close the client's link. Call with KeyClient.one held. */
     fun dropLocked() {
         link?.close()
-        link = null; ch = null
+        link = null; ch = null; clientUses = false
         if (state == "Connected") state = "Not connected"
     }
 
@@ -92,10 +92,39 @@ object NostrLink {
         }
     }
 
+    // ---- the same kept link, for signing for other apps (NIP-55, firmware issue #181)
+
+    /** The Nostr client used the link last: it is the client's to keep or close. False: only the signer
+     *  has, and the link is closed again a while after its last request. */
+    @Volatile private var clientUses = false
+    @Volatile private var signerAt = 0L
+    private const val SIGNER_IDLE_MS = 45_000L
+
+    /** One app-channel request on the kept link: connects if it has to, stays connected afterwards, so a
+     *  run of signatures pays for one connection. The lock is held for this one request only, so the
+     *  client's own calls go on between them. Throws KeyFailure when the KEY is not there, is locked or
+     *  is in another mode (the reason is then kept for 5 s, so the next asks fail at once). */
+    suspend fun request(ctx: Context, cmd: Int, body: ByteArray, timeoutMs: Long = 8000): AppChannel.Answer = withContext(Dispatchers.IO) {
+        KeyClient.one.withLock {
+            val c = open(ctx)
+            signerAt = System.currentTimeMillis()
+            try { c.request(cmd, body, timeoutMs) } catch (e: KeyFailure) { dropLocked(); throw e }
+        }
+    }
+
+    /** Called a while after a signer request: closes a link only the signer was using and has stopped using. */
+    suspend fun closeIfSignerIdle() {
+        KeyClient.one.withLock {
+            if (!clientUses && link != null && System.currentTimeMillis() - signerAt >= SIGNER_IDLE_MS) { dropLocked(); KeyClient.log("nostr link: closed, no app has asked for 45 s") }
+        }
+    }
+    const val signerIdleMs = SIGNER_IDLE_MS
+
     private suspend fun bluetooth(ctx: Context, r: ApiRequest): ApiResponse = withContext(Dispatchers.IO) {
         val body = ApiWire.encode(r) ?: throw KeyFailure("request too large or not an /api/ call")
         KeyClient.one.withLock {
             val c = open(ctx)
+            clientUses = true
             val a = try { c.request(AppChannel.C_API, body, r.timeoutMs) } catch (e: KeyFailure) {
                 dropLocked()                 // the next call dials again
                 throw e

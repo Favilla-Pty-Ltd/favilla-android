@@ -3,6 +3,7 @@
 // sends and answers as the KEY's firmware does. Not run against a KEY.
 package io.favillakey.protocol
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -261,6 +262,144 @@ class SignerAppsTest {
         assertTrue(ev.signatureHolds); assertEquals(u.content, ev.content)
         // the connect carried the secret inside the sealed part only
         assertFalse(sent.any { it.contains(secret) })
+    }
+
+    // ---- several requests in flight (the content providers)
+
+    @Test fun theBusGivesEachReplyToItsOwnRequest() = runBlocking {
+        val sent = java.util.Collections.synchronizedList(ArrayList<String>())
+        val strays = java.util.Collections.synchronizedList(ArrayList<String>())
+        val foreign = "[\"EVENT\"," + LinkEvent.signed(ownerSecret, 1, 24133, listOf(listOf("p", owner)), "x", aux)!!.json + "]"
+        var polls = 0
+        val bus = Nip46Bus({ cmd, body ->
+            if (cmd == AppChannel.C_NIP46) { sent.add(String(body)); ack(0xB9, replies(true, emptyList())) }
+            else if (sent.size < 2) ack(0xB9, replies(true, emptyList()))
+            else when (++polls) {
+                // the answers come back in the other order, with another client's reply between them
+                1 -> ack(0xB9, replies(true, listOf(keyAnswers(sent[1]), foreign)))
+                else -> ack(0xB9, replies(false, if (polls == 2) listOf(keyAnswers(sent[0])) else emptyList()))
+            }
+        }, this, { strays.add(it) }, pollMs = 5)
+        val a = async { bus.call(clientSecret, bunkerKey, "a", "get_public_key", emptyList(), 1_800_000_000, nonce, aux, 4000) }
+        kotlinx.coroutines.delay(20)
+        val b = async { bus.call(clientSecret, bunkerKey, "b", "nip17_unwrap", listOf("x"), 1_800_000_000, nonce, aux, 4000) }
+        assertEquals(Nip46Client.Reply("a", owner, null), a.await())
+        assertEquals(Nip46Client.Reply("b", null, "no"), b.await())
+        assertEquals(listOf(foreign), strays)
+        assertEquals(0, bus.waiting)
+    }
+
+    private fun busFails(timeout: Long = 3000, answers: (Int, Int) -> AppChannel.Answer): Exception? = runBlocking {
+        var n = 0
+        val bus = Nip46Bus({ cmd, _ -> answers(cmd, n++) }, this, pollMs = 5)
+        try { bus.call(clientSecret, bunkerKey, "x", "sign_event", listOf("{}"), 1_800_000_000, nonce, aux, timeout); null } catch (e: KeyFailure) { e }
+    }
+
+    @Test fun theBusTellsAKeyThatIsAwayFromARequestThatFailed() {
+        assertTrue(busFails { _, _ -> ack(0xBF, byteArrayOf(0x05)) } is KeyAway)                    // locked
+        assertTrue(busFails { _, _ -> ack(0xBF, byteArrayOf(0x04)) } is KeyAway)                    // another mode
+        // locked while a request waits: the poll says so, and the request ends as away
+        assertTrue(busFails { cmd, _ -> if (cmd == AppChannel.C_NIP46) ack(0xB9, replies(true, emptyList())) else ack(0xBF, byteArrayOf(0x05)) } is KeyAway)
+        // never answered: this request's failure, not the KEY being away
+        val late = busFails(timeout = 150) { _, _ -> ack(0xB9, replies(true, emptyList())) }
+        assertTrue(late != null && late !is KeyAway && late.message!!.contains("in time"))
+        // dropped by the KEY
+        val req = Nip46Client.request(clientSecret, bunkerKey, "x", "sign_event", listOf("{}"), 1_800_000_000, nonce, aux)!!
+        val drop = busFails { _, _ -> ack(0xB9, replies(false, emptyList(), listOf(req.id.take(16) to 5))) }
+        assertTrue(drop != null && drop !is KeyAway && drop.message!!.contains("limiting"))
+    }
+
+    @Test fun theBusSendsAgainWhenTheKeyIsBusy() = runBlocking {
+        val cmds = ArrayList<Int>()
+        var sent = ""
+        val bus = Nip46Bus({ cmd, body ->
+            cmds.add(cmd)
+            if (cmd == AppChannel.C_NIP46) { if (cmds.size == 1) ack(0xBF, byteArrayOf(0x06)) else { sent = String(body); ack(0xB9, replies(true, emptyList())) } }
+            else ack(0xB9, replies(false, listOf(keyAnswers(sent))))
+        }, this, pollMs = 5)
+        assertEquals(owner, bus.call(clientSecret, bunkerKey, "g", "get_public_key", emptyList(), 1_800_000_000, nonce, aux, 6000).result)
+        assertEquals(listOf(0x3B, 0x3B, 0x3C), cmds)
+    }
+
+    @Test fun whatAnAppSignsByItself() {
+        for (k in listOf(1, 7, 6, 0, 3, 9734)) assertFalse(Nip55.asksByItself(k))
+        for (k in listOf(22242, 24242, 27235, 10002, 31234, 30078)) assertTrue(Nip55.asksByItself(k))
+    }
+
+    // ---- one signature at a time (the review of run 140)
+
+    /** Times here are a tenth of the real ones: the KEY takes 140 ms a signature, the limit from a
+     *  request's turn is 500 ms. */
+    private fun twenty(maxQuiet: Int): List<SignTurns.Answer<Int>?> = runBlocking(kotlinx.coroutines.Dispatchers.Default) {
+        val turns = SignTurns(this, maxQuiet)
+        var atOnce = 0; var most = 0
+        val lock = Any()
+        (0 until 20).map { n ->
+            // twenty relay sign-ins at the same moment, as when the app comes up
+            val job = turns.start(quiet = true) {
+                synchronized(lock) { atOnce++; most = maxOf(most, atOnce) }
+                kotlinx.coroutines.delay(140)
+                synchronized(lock) { atOnce-- }
+                n
+            }
+            async { job?.let { turns.answer(it, askingMs = 500, queueMs = 4000) } }
+        }.map { it.await() }.also { assertEquals("the KEY is given one at a time", 1, most) }
+    }
+
+    @Test fun twentyRelaySignInsAtOnceNeverOpenAPage() {
+        // With room for all twenty: every one is signed, though the last waited 2.7 s (27 s on a KEY) for its turn.
+        val all = twenty(maxQuiet = 20)
+        assertEquals(20, all.size)
+        for ((n, a) in all.withIndex()) assertEquals(n, (a as SignTurns.Answer.Done).result.getOrNull())
+        // As built (ten at most): the first ten are signed, the rest refused at once. None is "asking" (null).
+        val ten = twenty(maxQuiet = 10)
+        assertEquals(10, ten.count { it is SignTurns.Answer.Done })
+        assertEquals(10, ten.count { it == null })
+        assertTrue(ten.none { it is SignTurns.Answer.Asking })
+    }
+
+    @Test fun theTimeLimitCountsFromTheRequestsOwnTurn() = runBlocking(kotlinx.coroutines.Dispatchers.Default) {
+        val turns = SignTurns(this)
+        // one ahead that takes 400 ms; ours takes 300 ms: 700 ms from the call, past the 500 ms limit, but within it from its turn
+        val first = turns.start(quiet = false) { kotlinx.coroutines.delay(400); "first" }!!
+        val ours = turns.start(quiet = false) { kotlinx.coroutines.delay(300); "ours" }!!
+        val a = turns.answer(ours, askingMs = 500, queueMs = 4000)
+        assertEquals("ours", (a as SignTurns.Answer.Done).result.getOrNull())
+        assertEquals("first", first.result.await())
+    }
+
+    @Test fun aKeyThatIsAskingOpensThePageOnlyForWhatAPersonDid() = runBlocking(kotlinx.coroutines.Dispatchers.Default) {
+        val turns = SignTurns(this)
+        val note = turns.start(quiet = false) { kotlinx.coroutines.delay(600); "note" }!!
+        assertTrue(turns.answer(note, askingMs = 200, queueMs = 2000) is SignTurns.Answer.Asking)
+        assertEquals("note", note.result.await())                 // the request goes on: the sheet joins it
+        val relay = turns.start(quiet = true) { kotlinx.coroutines.delay(600); "relay" }!!
+        assertTrue(turns.answer(relay, askingMs = 200, queueMs = 2000) is SignTurns.Answer.Refuse)
+        relay.result.await()
+        assertEquals(0, turns.quietWaiting)
+    }
+
+    @Test fun whatAPersonDidGoesAheadOfWhatTheAppSignsByItself() = runBlocking(kotlinx.coroutines.Dispatchers.Default) {
+        val turns = SignTurns(this)
+        val order = java.util.Collections.synchronizedList(ArrayList<String>())
+        val jobs = ArrayList<SignTurns.Job<Boolean>>()
+        jobs.add(turns.start(quiet = true) { kotlinx.coroutines.delay(100); order.add("relay 1") }!!)
+        kotlinx.coroutines.delay(20)
+        jobs.add(turns.start(quiet = true) { order.add("relay 2") }!!)
+        jobs.add(turns.start(quiet = true) { order.add("relay 3") }!!)
+        jobs.add(turns.start(quiet = false) { order.add("note") }!!)
+        jobs.forEach { it.result.await() }
+        assertEquals(listOf("relay 1", "note", "relay 2", "relay 3"), order)
+    }
+
+    @Test fun aFailureGivesTheTurnUp() = runBlocking(kotlinx.coroutines.Dispatchers.Default) {
+        val turns = SignTurns(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default))
+        val bad = turns.start<String>(quiet = true) { throw KeyAway("locked") }!!
+        val a = turns.answer(bad, askingMs = 500, queueMs = 2000)
+        assertTrue((a as SignTurns.Answer.Done).result.exceptionOrNull() is KeyAway)
+        val next = turns.start(quiet = true) { "ok" }!!
+        assertEquals("ok", (turns.answer(next, askingMs = 500, queueMs = 2000) as SignTurns.Answer.Done).result.getOrNull())
+        assertEquals(0, turns.quietWaiting)
     }
 
     // ---- NIP-55: who asked, and whether to go on

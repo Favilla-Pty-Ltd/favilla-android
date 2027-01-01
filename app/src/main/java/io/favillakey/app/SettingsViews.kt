@@ -285,7 +285,7 @@ private fun SignForOtherApps(m: AppModel) {
             }
         }
         note?.let { Text(it, style = Brand.small, color = c.ink, modifier = Modifier.padding(top = 10.dp)) }
-        Text("A test. Signs in and signs events. Encrypting and reading messages for other apps is not built yet, so direct messages in those apps will not work.", style = Brand.small, color = c.faint, modifier = Modifier.padding(top = 12.dp))
+        Text("A test. Signs in, signs events, and encrypts and reads messages, each by your KEY's own signing mode. Private zaps are not built.", style = Brand.small, color = c.faint, modifier = Modifier.padding(top = 12.dp))
     }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.card).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -73,6 +73,7 @@ object Store : CounterStore {
 
     /** Everything the app holds for the KEY goes. Only on the owner's tap, or when the KEY this phone trusts says the pairing is gone. */
     fun forgetPairing() {
+        Signer.forgotten()
         synchronized(lock) { prefs.edit().remove("creds").remove("ctr").remove("trusted").remove("pairId").remove("life").remove("signerApps").remove("signInRelays").putBoolean("clientReset", true).commit() }
     }
 
