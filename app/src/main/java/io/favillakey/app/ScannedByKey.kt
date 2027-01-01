@@ -44,19 +44,6 @@ object ScannedByKey {
     /** The answers already carried, by client and bunker key: the KEY gives the same answer for 5 minutes. */
     private val done = HashSet<String>()
 
-    /** The last few replies other polls collected from the KEY, for two minutes, in memory only: if one of
-     *  them was the scanned app's answer (a poll got in before 0x62 was answered), it is published on that
-     *  app's relays too. */
-    private val recent = ArrayDeque<Pair<Long, String>>()
-    fun note(message: String) {
-        if (!Parked.SIGN_FOR_OTHER_APPS) return
-        synchronized(recent) {
-            val now = System.currentTimeMillis()
-            while (recent.isNotEmpty() && (recent.size >= 8 || now - recent.first().first > 120_000)) recent.removeFirst()
-            recent.addLast(now to message)
-        }
-    }
-
     private fun offered() = Parked.SIGN_FOR_OTHER_APPS && Store.isPaired && Store.nostrRoute == "bluetooth" && !Store.pairingActive
 
     /** Favilla came to the front, or left it. In front, a dropped link is dialled again for a while. */
@@ -99,6 +86,12 @@ object ScannedByKey {
         val key = got.client + "|" + got.bunkerKey
         if (!synchronized(done) { done.add(key) }) return
         KeyClient.log("scanned by the KEY: an app to finish ($why), ${got.relays.size} relay(s)")
+        // From here every poll of the KEY's outbox keeps this app's answer for this run.
+        SignIn.Answers.expect(got.client, got.bunkerKey)
+        try { finish(ctx, got, caller) } finally { SignIn.Answers.settle(got.client, got.bunkerKey) }
+    }
+
+    private suspend fun finish(ctx: Context, got: SignIn.Scanned, caller: suspend (Int, ByteArray) -> AppChannel.Answer) {
         val wasOff = !Signer.on || !Store.bunkerOn
         suspend fun show(stage: SignInRun.Stage) = withContext(Dispatchers.Main) { SignInRun.scannedByKey(got.name, stage, wasOff) }
         show(SignInRun.Stage.Sending)                       // the newest scan is the one on screen
@@ -108,25 +101,29 @@ object ScannedByKey {
         // Listen before answering: subscribed on its relays for the new bunker key before anything is sent.
         BunkerService.hold(got.client, got.bunkerKey, got.relays)
         // The KEY's answer: in its outbox, collected with 0x3C, asked for 20 s (a failed poll does not end
-        // it). Anything else there goes where it would have. A poll that got in first may hold it already.
-        val answer = synchronized(recent) { recent.map { it.second } }.firstOrNull { SignIn.isAnswer(it, got.bunkerKey, got.client) }
-            ?: SignIn.collect(caller, got.bunkerKey, got.client) { BunkerService.stray(it) }
-        if (answer == null) {
+        // it; one another poll took is kept for this run by SignIn.Answers). Anything else goes where it would have.
+        val answer = SignIn.collect(caller, got.bunkerKey, got.client) { BunkerService.stray(it) }
+        // From now the app's requests come by relay: the relay service (a foreground service, so it
+        // carries on behind other apps) takes what the held sockets hear to the KEY.
+        if (!Store.bunkerOn) BunkerService.start(ctx)
+        if (answer != null) {
+            val up = BunkerService.heldReady(got.relays)
+            KeyClient.log("sign-in: listening for the new app on $up of its ${got.relays.size} relay(s) before the answer goes")
+            // To every relay the code named: the first OK must not cancel the others.
+            val taken = BunkerService.publishTo(listOf(answer), got.relays, all = true)
+            KeyClient.log("scanned by the KEY: " + if (taken > 0) "the answer is with the app's relays" else "no relay took the answer")
+            if (taken == 0 && BunkerService.asks == 0) { BunkerService.endHold(); show(SignInRun.Stage.NotTaken); return }
+        } else if (BunkerService.asks > 0) {
+            // The app is asking already, so its answer reached it (an earlier poll carried it).
+            KeyClient.log("scanned by the KEY: no answer left to collect, and the app is already asking")
+        } else {
+            // Never asked again by itself: the KEY gives the same answer for 5 minutes, and asking in a
+            // loop sent it to the app over and over (the iPhone bench of 1 Jan 2027).
             KeyClient.log("scanned by the KEY: no answer in the KEY's outbox in 20 s")
-            synchronized(done) { done.remove(key) }         // ask again at the next chance
             BunkerService.endHold()
             show(SignInRun.Stage.NotCollected)
             return
         }
-        // From now the app's requests come by relay: the relay service (a foreground service, so it
-        // carries on behind other apps) takes what the held sockets hear to the KEY.
-        if (!Store.bunkerOn) BunkerService.start(ctx)
-        val up = BunkerService.heldReady(got.relays)
-        KeyClient.log("sign-in: listening for the new app on $up of its ${got.relays.size} relay(s) before the answer goes")
-        // To every relay the code named: the first OK must not cancel the others.
-        val taken = BunkerService.publishTo(listOf(answer), got.relays, all = true)
-        KeyClient.log("scanned by the KEY: " + if (taken > 0) "the answer is with the app's relays" else "no relay took the answer")
-        if (taken == 0) { BunkerService.endHold(); show(SignInRun.Stage.NotTaken); return }
         show(SignInRun.Stage.Waiting)
         // "Signed in" only once the app has asked the KEY something.
         val asked = BunkerService.firstAsk(SignIn.Words.PATIENCE_MS)

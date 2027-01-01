@@ -208,6 +208,20 @@ class SignInTest {
         assertNull(SignIn.collect({ _, _ -> m++; if (m % 2 == 0) ack(0xBF, byteArrayOf(0x06)) else throw KeyFailure("no answer") }, bunkerKey, client, ms = 200, pauseMs = 1))
         assertTrue(m >= 3)                                                                            // it kept asking until the time was up
 
+        // Another poll takes the answer first (the bench of 1 Jan 2027): it is kept for the run.
+        SignIn.Answers.forgetAll()
+        assertEquals(listOf(answer, other), SignIn.Answers.sift(listOf(answer, other)))               // nothing expected
+        SignIn.Answers.expect(client, bunkerKey)
+        assertEquals(listOf(other), SignIn.Answers.sift(listOf(other, answer)))
+        var asked = 0
+        assertEquals(answer, SignIn.collect({ _, _ -> asked++; ack(0xB9, replies(false, emptyList())) }, bunkerKey, client, ms = 2000, pauseMs = 1))
+        assertEquals(0, asked)                                                                        // without asking the KEY
+        assertNull(SignIn.Answers.take(client, bunkerKey))                                            // given once
+        SignIn.Answers.settle(client, bunkerKey)
+        assertEquals(listOf(other), SignIn.Answers.sift(listOf(answer, other)))                       // a later copy is dropped
+        assertNull(SignIn.Answers.take(client, bunkerKey))
+        SignIn.Answers.forgetAll()
+
         val lines = SignIn.withRelays("", client, listOf("wss://relay.nip46.com"))
         assertTrue(SignIn.forSignedInApp(answer, lines))
         assertFalse(SignIn.forSignedInApp(message(bunkerKey, "44".repeat(32)), lines))

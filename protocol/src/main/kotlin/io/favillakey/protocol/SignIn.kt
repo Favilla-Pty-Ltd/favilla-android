@@ -233,6 +233,42 @@ object SignIn {
         return null
     }
 
+    /** The answers a run is waiting for. Every poll of the KEY's outbox passes what it collected through
+     *  `sift`, whoever polled: an answer a run expects is kept here for that run (which publishes it on
+     *  the app's relays after listening there), and once the run has it, a copy the KEY gives again (it
+     *  puts the answer back each time 0x62 says 0x01, for 5 minutes) is dropped. */
+    object Answers {
+        private class Entry(val client: String, val bunkerKey: String, var settled: Boolean, var early: String?, val at: Long)
+        private val entries = ArrayList<Entry>()
+        private fun prune() { val now = System.currentTimeMillis(); entries.removeAll { now - it.at > 420_000 } }
+
+        @Synchronized fun expect(client: String, bunkerKey: String) {
+            prune()
+            entries.removeAll { it.client == client && it.bunkerKey == bunkerKey }
+            entries.add(Entry(client, bunkerKey, false, null, System.currentTimeMillis()))
+        }
+        /** The answer another poll collected for this run, once. */
+        @Synchronized fun take(client: String, bunkerKey: String): String? {
+            val e = entries.firstOrNull { it.client == client && it.bunkerKey == bunkerKey } ?: return null
+            return e.early.also { e.early = null }
+        }
+        /** The run is over: later copies of its answer are dropped. */
+        @Synchronized fun settle(client: String, bunkerKey: String) {
+            entries.firstOrNull { it.client == client && it.bunkerKey == bunkerKey }?.let { it.settled = true; it.early = null }
+        }
+        /** What is left for the poll's own caller to publish. */
+        @Synchronized fun sift(messages: List<String>): List<String> {
+            prune()
+            if (entries.isEmpty()) return messages
+            return messages.filter { m ->
+                val e = entries.firstOrNull { isAnswer(m, it.bunkerKey, it.client) } ?: return@filter true
+                if (!e.settled) e.early = m
+                false
+            }
+        }
+        @Synchronized fun forgetAll() { entries.clear() }
+    }
+
     /** The KEY's answer for a scanned app, collected with 0x3C. One poll that fails (a timeout, the KEY
      *  busy with another request) does not end it: it keeps asking for `ms` (the bench of 1 Jan 2027,
      *  where one failed poll told the owner to scan again). Anything else in the outbox goes to `stray`. */
@@ -242,6 +278,8 @@ object SignIn {
     ): String? {
         val end = System.currentTimeMillis() + ms
         do {
+            // Another poll may have collected it already (Answers.sift keeps it for this run).
+            Answers.take(client, bunkerKey)?.let { return it }
             val replies = try {
                 val p = caller(AppChannel.C_NIP46_POLL, ByteArray(0))
                 if (p.rsp == AppChannel.R_NIP46) Bunker.decodeReplies(p.body) else null

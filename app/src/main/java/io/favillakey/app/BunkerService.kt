@@ -71,7 +71,7 @@ class BunkerService : Service() {
             var sent = 0
             val lines = Store.signInRelays
             for (frame in frames) {
-                val linger = if (all) 6000L else if (io.favillakey.protocol.SignIn.forSignedInApp(frame, lines)) 1500L else 0L
+                val linger = if (all) 2000L else if (io.favillakey.protocol.SignIn.forSignedInApp(frame, lines)) 1500L else 0L
                 if (publishOne(frame, relays, linger)) sent++
             }
             return sent
@@ -96,6 +96,8 @@ class BunkerService : Service() {
         @Volatile private var holdCap = 0L
         @Volatile private var heldClient = ""
         val holding: Boolean get() = System.currentTimeMillis() < holdUntil
+        /** Requests heard from the app being waited for. */
+        val asks: Int get() = heldAsks.get()
 
         /** Subscribe for the new app on the relays its code named, and on the KEY's own when they are
          *  known. Returns at once; `heldReady` waits for the subscriptions. */
@@ -199,7 +201,7 @@ class BunkerService : Service() {
         /** A reply the NIP-55 sheet collected from the KEY that was not its own: a relay client's, when this
          *  service is on. It is published as it would have been. */
         fun stray(message: String) {
-            ScannedByKey.note(message)
+            if (io.favillakey.protocol.SignIn.Answers.sift(listOf(message)).isEmpty()) return   // kept for its run, or a later copy
             val s = live ?: return
             val relays = s.info?.let { relaysOf(it) } ?: return
             s.scope.launch { publishTo(listOf(message), relays) }
@@ -309,7 +311,7 @@ class BunkerService : Service() {
                 Bunker.serve(
                     reqs,
                     caller = { cmd, body -> ch.request(cmd, body, timeoutMs = 12_000) },
-                    publish = { msgs -> msgs.forEach { ScannedByKey.note(it) }; publishTo(msgs, relaysOf(i)) },
+                    publish = { msgs -> io.favillakey.protocol.SignIn.Answers.sift(msgs).let { left -> if (left.isEmpty()) msgs.size else publishTo(left, relaysOf(i)) + (msgs.size - left.size) } },
                     deadlineMs = System.currentTimeMillis() + 30_000,
                     seen = { ids -> val now = System.currentTimeMillis(); ids.forEach { seen[it] = now } },
                     log = { KeyClient.log("bunker: $it") },
