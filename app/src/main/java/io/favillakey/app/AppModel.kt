@@ -792,6 +792,9 @@ class AppModel(private val ctx: Context) {
         readList(ch)
     }
 
+    /** A sign-in link for another Nostr app (firmware issue #189): copied for 2 minutes, never kept. */
+    fun copyLink(url: String) = copy(url)
+
     /** A copy that never leaves this phone and is cleared after 2 minutes. */
     private fun copy(text: String) {
         val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return

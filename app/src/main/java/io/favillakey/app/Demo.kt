@@ -105,7 +105,7 @@ object Demo {
                 if (name == "settings-key") m.settingsSub = "key"
                 if (name == "settings-help") m.settingsSub = "trouble"
                 if (name == "settings-autofill") m.settingsSub = "autofill"
-                if (name == "settings-signer") m.settingsSub = "connection"
+                if (name == "settings-signer" || name == "settings-link") m.settingsSub = "connection"
             }
         }
     }

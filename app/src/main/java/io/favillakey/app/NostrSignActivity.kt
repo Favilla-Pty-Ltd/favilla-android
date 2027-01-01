@@ -258,7 +258,7 @@ class NostrSignActivity : ComponentActivity() {
                     Text("Let this app sign as you?", style = Brand.headline, color = c.ink)
                     AppCard("WANTS TO SIGN IN WITH YOUR KEY")
                     if (changedCert) Text("An app with this name was allowed before, signed by a different maker's key. This may not be the same app. If you did not just update or reinstall it, choose NOT NOW.", style = Brand.body, color = c.danger)
-                    Text("It will be able to ask your KEY to sign as you and to read your messages. Your KEY still decides each time by its own signing mode, and your Nostr key never leaves the KEY.", style = Brand.body, color = c.ink)
+                    Text("It will be able to ask your KEY to sign as you. It cannot read your messages unless you turn that on. Your KEY still decides each time by its own signing mode, and your Nostr key never leaves the KEY.", style = Brand.body, color = c.ink)
                     if (wants.isNotEmpty()) Card {
                         SectionLabel("IT SAYS IT WILL ASK TO", color = c.grey)
                         for (w in wants.take(8)) Text(w, style = Brand.body, color = c.ink, modifier = Modifier.padding(top = 6.dp))

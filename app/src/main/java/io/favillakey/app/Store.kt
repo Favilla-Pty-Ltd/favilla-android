@@ -156,6 +156,10 @@ object Store : CounterStore {
         set(v) { prefs.edit().putBoolean("importOfferPutAway", v).apply() }
 
     /** Bunker (sign for other apps) on. Off by default. */
+    /** How the KEY's relays answered when last asked (BunkerLinkWork): names and times, nothing secret. */
+    var relayChecks: String
+        get() = prefs.getString("bunkerRelayChecks", "") ?: ""
+        set(v) { prefs.edit().putString("bunkerRelayChecks", v).apply() }
     var bunkerOn: Boolean
         get() = prefs.getBoolean("bunkerOn", false)
         set(v) { prefs.edit().putBoolean("bunkerOn", v).apply() }

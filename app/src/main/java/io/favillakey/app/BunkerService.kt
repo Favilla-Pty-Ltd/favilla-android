@@ -206,6 +206,22 @@ class BunkerService : Service() {
             val relays = s.info?.let { relaysOf(it) } ?: return
             s.scope.launch { publishTo(listOf(message), relays) }
         }
+        /** A link just made has a new bunker key (firmware issue #189): listen for it now, on the KEY's
+         *  relays, and say whether a relay's subscription came up inside `ms`. The other app can send its
+         *  `connect` a second after the link is filled in, so this comes before the link goes into the box.
+         *  False when the service is not running. */
+        suspend fun listenFor(info: Bunker.Info, ms: Long = 4000): Boolean {
+            val s = live ?: return false
+            s.info = info
+            s.up.set(0)
+            s.connect(info)
+            val end = System.currentTimeMillis() + ms
+            while (System.currentTimeMillis() < end && s.up.get() == 0) delay(100)
+            return s.up.get() > 0
+        }
+        val running: Boolean get() = live != null
+        /** The KEY's relays as the service last heard them; empty when it is not running. */
+        val relays: List<String> get() = live?.info?.relays ?: emptyList()
         fun start(ctx: Context) {
             Store.bunkerOn = true
             androidx.core.content.ContextCompat.startForegroundService(ctx, Intent(ctx, BunkerService::class.java))
@@ -226,6 +242,8 @@ class BunkerService : Service() {
     @Volatile private var info: Bunker.Info? = null
     @Volatile private var running = false
     @Volatile private var listening: List<String> = emptyList()
+    /** Relays whose subscription has come up (EOSE) since the listener was last started. */
+    private val up = java.util.concurrent.atomic.AtomicInteger(0)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -367,7 +385,10 @@ class BunkerService : Service() {
         for (url in relays) {
             val ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(req) }
-                override fun onMessage(webSocket: WebSocket, text: String) { onRelay(text) }
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (text.startsWith("[\"EOSE\"")) { if (sockets.contains(webSocket)) up.incrementAndGet(); return }
+                    onRelay(text)
+                }
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (!sockets.remove(webSocket)) return        // cancelled by us: listening again, or stopping
                     KeyClient.log("bunker: a relay dropped (${t.javaClass.simpleName}); will reconnect"); reconnect(url, req, i.all + relays)

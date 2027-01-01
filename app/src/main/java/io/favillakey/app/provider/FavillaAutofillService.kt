@@ -43,6 +43,8 @@ class FavillaAutofillService : AutofillService() {
     companion object {
         const val FILL = "io.favillakey.app.AUTOFILL"
         const val CODE = "io.favillakey.app.AUTOFILL_CODE"
+        const val BUNKER = "io.favillakey.app.AUTOFILL_BUNKER"
+        const val BOX_ID = "boxId"
         const val CODE_IDS = "codeIds"
         const val SITE = "site"
         const val CALLER = "caller"
@@ -53,6 +55,8 @@ class FavillaAutofillService : AutofillService() {
         class Form(var user: AutofillId? = null, var pass: AutofillId? = null, var domain: String? = null) {
             /** The box for a one-time code, or the row of single-digit boxes some pages use, in order. */
             val codes = ArrayList<AutofillId>()
+            /** A box that says it takes a bunker:// link (another Nostr app's sign-in page; firmware issue #189). */
+            var bunker: AutofillId? = null
             /** Every visible text box as the page describes it (attributes only, never what was typed), for the log. */
             val seen = ArrayList<String>()
         }
@@ -115,6 +119,13 @@ class FavillaAutofillService : AutofillService() {
         }
 
         /** Walk the screen for a password box, the name box before it, and the page's address. */
+        /** What a text box says of itself (never what was typed): does it take a bunker link? */
+        private fun isBunker(n: AssistStructure.ViewNode): Boolean {
+            val named = listOf("name", "id", "placeholder", "aria-label", "title", "label").joinToString(" ") { htmlAttr(n, it) } +
+                " " + n.idEntry.orEmpty() + " " + n.hint.orEmpty()
+            return io.favillakey.protocol.BunkerLink.isBox(named)
+        }
+
         fun read(structure: AssistStructure): Form {
             val f = Form()
             var lastText: AutofillId? = null
@@ -128,6 +139,8 @@ class FavillaAutofillService : AutofillService() {
                     f.seen.add(describe(n))
                     if (isPassword(n)) {
                         if (f.pass == null) { f.pass = id; if (f.user == null) f.user = hinted ?: lastText }
+                    } else if (isBunker(n)) {
+                        if (f.bunker == null) f.bunker = id
                     } else if (isCode(n)) {
                         if (f.codes.size < 8) f.codes.add(id)
                     } else {
@@ -193,9 +206,11 @@ class FavillaAutofillService : AutofillService() {
             if (structure == null || pkg == null || pkg == packageName || !Store.isPaired) { callback.onSuccess(null); return }
             val form = read(structure)
             // One line a request, for a site that is not recognised: what each text box says of itself, never a typed value.
-            KeyClient.log("autofill: $pkg, ${form.seen.size} text boxes, ${form.codes.size} code, password ${if (form.pass != null) "yes" else "no"}" +
+            // A bunker link is only offered where signing for other apps is (a test build, for now).
+            if (!io.favillakey.app.Parked.SIGN_FOR_OTHER_APPS) form.bunker = null
+            KeyClient.log("autofill: $pkg, ${form.seen.size} text boxes, ${form.codes.size} code, password ${if (form.pass != null) "yes" else "no"}${if (form.bunker != null) ", a bunker link box" else ""}" +
                 form.seen.take(12).joinToString("") { " [$it]" } + if (form.seen.size > 12) " +${form.seen.size - 12} more" else "")
-            if (form.pass == null && form.user == null && form.codes.isEmpty()) { callback.onSuccess(null); return }
+            if (form.pass == null && form.user == null && form.codes.isEmpty() && form.bunker == null) { callback.onSuccess(null); return }
             // A page's address counts only from a browser Favilla can check; otherwise the app is asked about as itself.
             val domain = form.domain
             val site = if (domain != null && trustedBrowser(this, pkg)) Sites.host(domain) else (Sites.fromPackage(pkg) ?: pkg)
@@ -216,6 +231,24 @@ class FavillaAutofillService : AutofillService() {
                 run { for (id in form.codes) codeData.setValue(id, null) }
                 codeData.setAuthentication(codeSender)
                 response.addDataset(codeData.build())
+            }
+            form.bunker?.let { box ->
+                // A box for a bunker link: its own row, which opens the sheet to make one on the KEY.
+                // The name the KEY shows: a page's address from a browser Favilla can check, else the app's own
+                // name as Android gives it. Never a guess from what the page says.
+                val named = if (domain != null && trustedBrowser(this, pkg)) site else label
+                val openLink = Intent(this, SheetActivity::class.java).setAction(BUNKER).setPackage(packageName)
+                    .putExtra(SITE, named).putExtra(CALLER, label).putExtra(BOX_ID, box)
+                val linkSender = PendingIntent.getActivity(this, ++code, openLink, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT).intentSender
+                val linkRow = RemoteViews(packageName, R.layout.autofill_row)
+                linkRow.setTextViewText(R.id.autofill_title, "Favilla KEY")
+                linkRow.setTextViewText(R.id.autofill_sub, io.favillakey.protocol.BunkerLink.Words.ROW)
+                @Suppress("DEPRECATION")
+                val linkData = Dataset.Builder(linkRow)
+                @Suppress("DEPRECATION")
+                run { linkData.setValue(box, null) }
+                linkData.setAuthentication(linkSender)
+                response.addDataset(linkData.build())
             }
             if (form.pass == null && form.user == null) { callback.onSuccess(response.build()); return }
 
