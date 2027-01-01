@@ -43,7 +43,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 object SignInRun {
-    enum class Phase { Scan, Ask, Working, Done, Failed }
+    enum class Phase { Scan, Ask, Working, Waiting, Done, Failed }
+    /** Where a sign-in the KEY scanned has got to (ScannedByKey). */
+    enum class Stage { Sending, Waiting, SignedIn, Silent, NotCollected, NotTaken }
 
     var shown by mutableStateOf(false)
     var phase by mutableStateOf(Phase.Scan)
@@ -103,17 +105,34 @@ object SignInRun {
                     KeyClient.log("sign in with Favilla: allowed on the KEY")
                 } else KeyClient.log("sign in with Favilla: the same request again within a minute, the same answer")
                 line = "Sending the answer to the app"
-                val taken = BunkerService.publishTo(listOf(message), r.relays)
-                if (taken == 0) throw KeyFailure("Your KEY said yes, but none of the app's relays took the answer. Check this phone's internet, then open the same request again within a minute: the KEY will not ask twice.")
-                // From now the app's requests come by relay: the relay service carries them to the KEY.
-                if (!Store.bunkerOn) BunkerService.start(app) else BunkerService.refresh()
-                after = "Go back to ${r.name.ifEmpty { "the app" }}. It is signed in."
-                phase = Phase.Done
+                // Listen before answering (the bench of 1 Jan 2027): the app sends its first request the
+                // moment it has the answer. The bunker key is the answer's author.
+                val bunkerKey = try { org.json.JSONArray(message).optJSONObject(1)?.optString("pubkey") } catch (e: Exception) { null } ?: ""
+                BunkerService.hold(r.client, bunkerKey, r.relays)
+                // From now the app's requests come by relay: the relay service (a foreground service, so
+                // it carries on behind the other app) takes what the held sockets hear to the KEY.
+                if (!Store.bunkerOn) BunkerService.start(app)
+                val up = BunkerService.heldReady(r.relays)
+                KeyClient.log("sign-in: listening for the new app on $up of its ${r.relays.size} relay(s) before the answer goes")
+                // To every relay the request named: the first OK must not cancel the others.
+                val taken = BunkerService.publishTo(listOf(message), r.relays, all = true)
+                if (taken == 0) {
+                    BunkerService.endHold()
+                    throw KeyFailure("Your KEY said yes, but none of the app's relays took the answer. Check this phone's internet, then open the same request again within a minute: the KEY will not ask twice.")
+                }
+                after = SignIn.Words.waiting(r.name)
+                phase = Phase.Waiting
                 r.callback?.let { cb ->
                     // Only after a yes, only https or the app's own scheme (SignIn.callback), and nothing added to it.
                     try { app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(cb)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                     catch (e: Exception) { KeyClient.log("sign in with Favilla: the app's callback could not be opened") }
                 }
+                // "Signed in" only once the app has asked the KEY something.
+                val asked = BunkerService.firstAsk(SignIn.Words.PATIENCE_MS)
+                KeyClient.log("sign in with Favilla: " + if (asked) "the app has asked its first question" else "the app has not asked anything in 25 s")
+                at = System.currentTimeMillis()
+                if (asked) { after = SignIn.Words.signedIn(r.name); phase = Phase.Done }
+                else { silent = true; failure = SignIn.Words.silent(r.name, byKey = false); phase = Phase.Failed }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -125,18 +144,33 @@ object SignInRun {
 
     /** The KEY scanned an app's code itself and the phone finished it (ScannedByKey): say what happened. */
     var byKey by mutableStateOf("")
-    fun scannedByKey(name: String, found: Boolean, published: Boolean, turnedOn: Boolean) {
-        if (busy) return
-        request = null; kept = false
-        val app = name.ifEmpty { "The app" }
-        byKey = if (turnedOn) "Sign for other apps was off. Favilla has turned it on, so this phone can carry the app's requests to your KEY." else ""
-        if (found && published) { after = "$app is signed in. Your KEY scanned its code, and this phone has sent the KEY's answer to the app."; failure = ""; phase = Phase.Done }
-        else {
-            failure = if (!found) "Your KEY scanned $app's code, but its answer was not there to collect. On the KEY, scan the code again."
-                else "Your KEY scanned $app's code and said yes, but none of the app's relays took the answer. Check this phone's internet, then scan the code again on the KEY."
-            phase = Phase.Failed
+    /** The page follows a sign-in the KEY scanned, and whose. */
+    var scanned by mutableStateOf(false)
+    var scannedName by mutableStateOf("")
+    /** The app took the answer and never asked anything: its page needs a new code. */
+    var silent by mutableStateOf(false)
+    /** When the page last reached a result. */
+    private var at = 0L
+    /** The newest scan replaces whatever the page showed, unless a request of the owner's is with the KEY. */
+    fun scannedByKey(name: String, stage: Stage, turnedOn: Boolean) {
+        if (busy && !scanned) return
+        request = null; kept = false; scanned = true; scannedName = name; silent = false; failure = ""
+        byKey = if (turnedOn) SignIn.Words.turnedOn("phone") else ""
+        at = System.currentTimeMillis()
+        when (stage) {
+            Stage.Sending -> { line = "Sending the answer to the app"; phase = Phase.Working }
+            Stage.Waiting -> { after = SignIn.Words.waiting(name); phase = Phase.Waiting }
+            Stage.SignedIn -> { after = SignIn.Words.signedIn(name); phase = Phase.Done }
+            Stage.Silent -> { silent = true; failure = SignIn.Words.silent(name, byKey = true); phase = Phase.Failed }
+            Stage.NotCollected -> { failure = SignIn.Words.notCollected(name); phase = Phase.Failed }
+            Stage.NotTaken -> { failure = SignIn.Words.notTaken(name, "phone"); phase = Phase.Failed }
         }
         shown = true
+    }
+
+    /** Favilla came to the front: a finished result older than this is put away. */
+    fun closeIfStale(ms: Long) {
+        if (shown && !busy && (phase == Phase.Done || phase == Phase.Failed) && at > 0 && System.currentTimeMillis() - at > ms) close()
     }
 
     /** Sample runs (debug builds only, no KEY). */
@@ -147,12 +181,18 @@ object SignInRun {
             "signin-ask" -> phase = Phase.Ask
             "signin-key" -> { phase = Phase.Working; line = "Press ENTER on your KEY" }
             "signin-done" -> { phase = Phase.Done; after = "Go back to Nostr Vault. It is signed in." }
-            "signin-scanned" -> { shown = false; scannedByKey("Coracle", found = true, published = true, turnedOn = true) }
+            "signin-scanned" -> { shown = false; scannedByKey("Coracle", Stage.SignedIn, turnedOn = true) }
+            "signin-waiting" -> { shown = false; scannedByKey("Coracle", Stage.Waiting, turnedOn = false) }
+            "signin-silent" -> { shown = false; scannedByKey("Coracle", Stage.Silent, turnedOn = false) }
             else -> { phase = Phase.Failed; failure = Signer.NOT_NOSTR }
         }
     }
 
-    fun close() { job?.cancel(); job = null; shown = false; request = null; kept = false; failure = ""; after = ""; byKey = "" }
+    /** The page closes. A run that has sent its answer is left to finish: the app may still ask. */
+    fun close() {
+        if (phase != Phase.Waiting) { job?.cancel(); job = null }
+        shown = false; request = null; kept = false; failure = ""; after = ""; byKey = ""; scanned = false; scannedName = ""; silent = false; at = 0
+    }
 }
 
 @Composable
@@ -173,7 +213,7 @@ fun SignInScreen() {
             Box(Modifier.weight(1f)) { BackRound("Close") { SignInRun.close() } }
             Pill("TEST", Tone.Warn)
         }
-        val name = r?.name?.ifEmpty { null }
+        val name = r?.name?.ifEmpty { null } ?: SignInRun.scannedName.ifEmpty { null }
         when (SignInRun.phase) {
             SignInRun.Phase.Ask, SignInRun.Phase.Scan -> {
                 Text("Sign in with your KEY?", style = Simple.title, color = c.ink)
@@ -195,17 +235,29 @@ fun SignInScreen() {
                 val sending = line.startsWith("Sending")
                 Column {
                     StepRow(if (line == "Connecting to your KEY") line else "Connected to your KEY", if (line == "Connecting to your KEY") StepState.Doing else StepState.Done)
-                    StepRow(if (asking) line else "Press ENTER on your KEY", if (sending) StepState.Done else if (asking) StepState.Doing else StepState.Waiting)
+                    StepRow(if (SignInRun.scanned) "Allowed on your KEY" else if (asking) line else "Press ENTER on your KEY", if (sending) StepState.Done else if (asking) StepState.Doing else StepState.Waiting)
                     StepRow("The answer goes to the app", if (sending) StepState.Doing else StepState.Waiting)
                 }
-                Text("Your KEY shows NEW APP and the app's name. ENTER allows it, BACK declines.", style = Brand.small, color = c.grey)
+                if (!SignInRun.scanned) Text("Your KEY shows NEW APP and the app's name. ENTER allows it, BACK declines.", style = Brand.small, color = c.grey)
                 if (SignInRun.kept) Text("Another request arrived. This one is finished first.", style = Brand.small, color = c.brass)
+            }
+            SignInRun.Phase.Waiting -> {
+                Text(SignIn.Words.waitingTitle(name ?: ""), style = Simple.title, color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Column {
+                    StepRow("Allowed on your KEY", StepState.Done)
+                    StepRow("The answer went to the app", StepState.Done)
+                    StepRow("The app asks your KEY its first question", StepState.Doing)
+                }
+                Text(SignInRun.after, style = Brand.body, color = c.ink)
+                if (SignInRun.byKey.isNotEmpty()) WarnCard("Sign for other apps is now on", SignInRun.byKey)
+                BrandButton("CLOSE", filled = false) { SignInRun.close() }
             }
             SignInRun.Phase.Done -> {
                 Text("Signed in", style = Simple.title, color = c.ink)
                 Column {
                     StepRow("Allowed on your KEY", StepState.Done)
                     StepRow("The answer went to the app", StepState.Done)
+                    StepRow("The app has asked your KEY", StepState.Done)
                 }
                 Text(SignInRun.after, style = Brand.body, color = c.ink)
                 if (SignInRun.byKey.isNotEmpty()) WarnCard("Sign for other apps is now on", SignInRun.byKey)
@@ -213,7 +265,7 @@ fun SignInScreen() {
                 BrandButton("DONE") { SignInRun.close() }
             }
             SignInRun.Phase.Failed -> {
-                Text(if (r == null) "Not taken" else "Not signed in", style = Simple.title, color = c.ink)
+                Text(if (SignInRun.silent) "No word from " + SignIn.Words.app(name ?: "") else if (r == null) "Not taken" else "Not signed in", style = Simple.title, color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(SignInRun.failure, style = Brand.body, color = c.danger)
                 if (SignInRun.byKey.isNotEmpty()) Text(SignInRun.byKey, style = Brand.small, color = c.grey)
                 if (r != null && Store.isPaired && Signer.on) BrandButton("TRY AGAIN") { SignInRun.phase = SignInRun.Phase.Ask; SignInRun.failure = "" }

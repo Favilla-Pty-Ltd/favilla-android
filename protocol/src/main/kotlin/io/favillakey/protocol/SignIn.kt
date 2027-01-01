@@ -233,6 +233,53 @@ object SignIn {
         return null
     }
 
+    /** The KEY's answer for a scanned app, collected with 0x3C. One poll that fails (a timeout, the KEY
+     *  busy with another request) does not end it: it keeps asking for `ms` (the bench of 1 Jan 2027,
+     *  where one failed poll told the owner to scan again). Anything else in the outbox goes to `stray`. */
+    suspend fun collect(
+        caller: suspend (Int, ByteArray) -> AppChannel.Answer, bunkerKey: String, client: String,
+        ms: Long = 20_000, pauseMs: Long = 500, stray: (String) -> Unit = {},
+    ): String? {
+        val end = System.currentTimeMillis() + ms
+        do {
+            val replies = try {
+                val p = caller(AppChannel.C_NIP46_POLL, ByteArray(0))
+                if (p.rsp == AppChannel.R_NIP46) Bunker.decodeReplies(p.body) else null
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+            var found: String? = null
+            for (m in replies?.messages ?: emptyList()) { if (found == null && isAnswer(m, bunkerKey, client)) found = m else stray(m) }
+            if (found != null) return found
+            delay(pauseMs)
+        } while (System.currentTimeMillis() < end)
+        return null
+    }
+
+    /** What the page says once the answer is sent (firmware issue #183, 1 Jan 2027): "Signed in" only
+     *  when the other app has asked the KEY something. The same words in both apps. */
+    object Words {
+        /** How long the app is given to ask its first question. */
+        const val PATIENCE_MS = 25_000L
+        fun app(name: String) = name.ifEmpty { "the app" }
+        fun waitingTitle(name: String) = "Waiting for " + app(name)
+        fun waiting(name: String) = "Sent. Waiting for ${app(name)}. If it is on this phone, go back to it now."
+        fun signedIn(name: String) = "${name.ifEmpty { "The app" }} is signed in. It has asked your KEY its first question."
+        fun silent(name: String, byKey: Boolean) =
+            "${name.ifEmpty { "The app" }} has not answered. Reload its page and " + if (byKey) "scan the new code with your KEY." else "scan the new code."
+        fun notCollected(name: String) = "Your KEY scanned ${app(name)}'s code, but its answer could not be collected in 20 seconds. On the KEY, scan the code again."
+        fun notTaken(name: String, device: String) =
+            "Your KEY said yes to ${app(name)}, but none of the app's relays took the answer. Check this $device's internet, reload the app's page and scan the new code."
+        fun turnedOn(device: String) = "Sign for other apps was off. Favilla has turned it on, so this $device can carry the app's requests to your KEY."
+    }
+
+    /** True when this reply is for an app that signed in with its own relays: it goes to every one of them. */
+    fun forSignedInApp(message: String, lines: String): Boolean {
+        val a = message.indexOf('{'); val b = message.lastIndexOf('}')
+        if (a < 0 || b <= a || lines.isEmpty()) return false
+        val ev = LinkEvent.fromJson(message.substring(a, b + 1)) ?: return false
+        val clients = lines.split('\n').mapNotNull { l -> l.indexOf('|').takeIf { it == 64 }?.let { l.substring(0, 64) } }.toSet()
+        return ev.tags.any { it.size >= 2 && it[0] == "p" && it[1].lowercase() in clients }
+    }
+
     /** The relays to listen on for apps signed in this way, beside the KEY's own: "client|relay,relay"
      *  lines. Kept while the app is paired; dropped when the phone's pairing is forgotten. */
     fun relaysLine(r: Request): String = r.client + "|" + r.relays.joinToString(",")

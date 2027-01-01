@@ -63,14 +63,114 @@ class BunkerService : Service() {
         fun relaysOf(i: Bunker.Info): List<String> = i.relays + io.favillakey.protocol.SignIn.extraRelays(Store.signInRelays, i.relays)
         /** An app was just let in: ask the KEY for its keys again (the new app has its own) and listen again. */
         fun refresh() { val s = live ?: return; s.scope.launch { s.reread() } }
-        /** Send each reply frame to every relay; count a frame as sent on its first OK. */
-        suspend fun publishTo(frames: List<String>, relays: List<String>): Int {
+        /** Send each reply frame to every relay; count a frame as sent on its first OK. `all`: wait for
+         *  every relay's answer (a sign-in's answer: the first OK must not cancel the others). A reply to an
+         *  app that signed in with relays of its own gets a second and a half more after the first OK, so
+         *  it reaches that app's relays and a dead relay does not hold every reply (firmware issue #183). */
+        suspend fun publishTo(frames: List<String>, relays: List<String>, all: Boolean = false): Int {
             var sent = 0
-            for (frame in frames) if (publishOne(frame, relays)) sent++
+            val lines = Store.signInRelays
+            for (frame in frames) {
+                val linger = if (all) 6000L else if (io.favillakey.protocol.SignIn.forSignedInApp(frame, lines)) 1500L else 0L
+                if (publishOne(frame, relays, linger)) sent++
+            }
             return sent
         }
 
-        private suspend fun publishOne(frame: String, relays: List<String>): Boolean {
+        // ---- an app just let in: listen for it before its answer goes out (firmware issue #183, 1 Jan 2027)
+        //
+        // The other app sends its first request (switch_relays) the moment it has the KEY's answer, to the
+        // relays its code named, and kind 24133 is not kept by relays. So the phone is subscribed there,
+        // for the app's new bunker key, before the answer is published. These sockets belong to the
+        // process, not to the service: they are up before the service is (it may have been off), and what
+        // they hear waits for it. The service is a foreground service, so it carries on behind other apps.
+
+        private val holdScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val held = java.util.concurrent.CopyOnWriteArrayList<WebSocket>()
+        private val heldUp = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        private val heldSeen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        private val backlog = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        private val heldAsks = java.util.concurrent.atomic.AtomicInteger(0)
+        @Volatile private var holdGen = 0
+        @Volatile private var holdUntil = 0L
+        @Volatile private var holdCap = 0L
+        @Volatile private var heldClient = ""
+        val holding: Boolean get() = System.currentTimeMillis() < holdUntil
+
+        /** Subscribe for the new app on the relays its code named, and on the KEY's own when they are
+         *  known. Returns at once; `heldReady` waits for the subscriptions. */
+        fun hold(client: String, bunkerKey: String, relays: List<String>) {
+            endHold()
+            val g = ++holdGen
+            heldClient = client.lowercase(); heldAsks.set(0); heldSeen.clear(); heldUp.clear()
+            val now = System.currentTimeMillis()
+            holdUntil = now + 60_000; holdCap = now + 180_000
+            val req = "[\"REQ\",\"app\",{\"kinds\":[24133],\"#p\":[\"${bunkerKey.lowercase()}\"],\"since\":${now / 1000 - 10}}]"
+            val own = live?.info?.relays ?: emptyList()
+            for (url in (relays + own).distinct()) listenHeld(url, req, g)
+            holdScope.launch {
+                while (holdGen == g && holding) delay(1000)
+                if (holdGen == g) endHold()
+            }
+        }
+
+        /** How many of these relays have their subscription up; waits `ms` at most for all of them. */
+        suspend fun heldReady(relays: List<String>, ms: Long = 3000): Int {
+            val end = System.currentTimeMillis() + ms
+            while (System.currentTimeMillis() < end && !relays.all { it in heldUp }) delay(100)
+            return relays.count { it in heldUp }
+        }
+
+        /** True once the app being waited for has asked something, false if `ms` pass first. */
+        suspend fun firstAsk(ms: Long): Boolean {
+            val end = System.currentTimeMillis() + ms
+            while (heldAsks.get() == 0 && System.currentTimeMillis() < end && holding) delay(200)
+            return heldAsks.get() > 0
+        }
+
+        /** The hold is over: the service listens on, with the new key and relays. */
+        fun endHold() {
+            if (held.isEmpty() && holdUntil == 0L) return
+            holdGen++
+            holdUntil = 0L
+            val old = held.toList(); held.clear(); old.forEach { it.cancel() }
+            heldUp.clear()
+            KeyClient.log("sign-in: the new app sent ${heldAsks.get()} request(s) while Favilla listened for it")
+            refresh()
+        }
+
+        private fun listenHeld(url: String, req: String, g: Int) {
+            val ws = try {
+                http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(req) }
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        if (holdGen != g) return
+                        val j = try { JSONArray(text) } catch (e: Exception) { return }
+                        when (j.optString(0)) {
+                            "EOSE" -> heldUp.add(url)                       // the subscription is up
+                            "EVENT" -> {
+                                val ev = j.optJSONObject(2) ?: return
+                                if (ev.optInt("kind") == 24133 && ev.optString("pubkey").lowercase() == heldClient && heldSeen.add(ev.optString("id"))) {
+                                    heldAsks.incrementAndGet()
+                                    // Its first requests follow each other: stay for the next, three minutes at most.
+                                    holdUntil = minOf(holdCap, maxOf(holdUntil, System.currentTimeMillis() + 30_000))
+                                }
+                                val s = live
+                                if (s != null) s.onRelay(text) else backlog.add(text)
+                            }
+                        }
+                    }
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        if (!held.remove(webSocket)) return                 // cancelled by us
+                        heldUp.remove(url)
+                        holdScope.launch { delay(2000); if (holdGen == g && holding) listenHeld(url, req, g) }
+                    }
+                })
+            } catch (e: Exception) { return }                               // not an address OkHttp takes
+            held.add(ws)
+        }
+
+        private suspend fun publishOne(frame: String, relays: List<String>, lingerMs: Long = 0): Boolean {
             val id = try { JSONArray(frame).optJSONObject(1)?.optString("id") } catch (e: Exception) { null } ?: return false
             val ok = Channel<Boolean>(relays.size)
             val wss = relays.map { url ->
@@ -85,10 +185,14 @@ class BunkerService : Service() {
                 })
             }
             return try {
-                withTimeoutOrNull(6000) {
-                    repeat(relays.size) { if (ok.receive()) return@withTimeoutOrNull true }
+                var left = relays.size
+                val took = withTimeoutOrNull(6000) {
+                    while (left > 0) { left--; if (ok.receive()) return@withTimeoutOrNull true }
                     false
                 } ?: false
+                // The other relays get a little longer: the first OK may be from a relay the app is not on.
+                if (took && lingerMs > 0 && left > 0) withTimeoutOrNull(lingerMs) { while (left > 0) { left--; ok.receive() } }
+                took
             } finally { wss.forEach { it.cancel() } }
         }
         @Volatile private var live: BunkerService? = null
@@ -165,6 +269,8 @@ class BunkerService : Service() {
         }
         connect(info ?: return)
         post("Listening for sign-in requests")
+        // What was heard for a new app before this service was up.
+        while (true) { onRelay(backlog.poll() ?: break) }
         // 2. serve requests as they arrive, in bursts.
         while (scope.isActive) {
             val first = queue.receive()
@@ -250,7 +356,9 @@ class BunkerService : Service() {
         old.forEach { it.cancel() }
         val relays = relaysOf(i)
         listening = i.all + relays
-        val since = System.currentTimeMillis() / 1000 - 10
+        // During a hold the look back is longer: a request heard just before this listener came up is
+        // asked for again here, and the seen list keeps it from going to the KEY twice.
+        val since = System.currentTimeMillis() / 1000 - if (holding) 60 else 10
         val authors = JSONArray(i.all)
         val filter = """{"kinds":[24133],"#p":${authors},"since":$since}"""
         val req = """["REQ","b",$filter]"""

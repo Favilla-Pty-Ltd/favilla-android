@@ -190,4 +190,36 @@ class SignInTest {
         // scanned again with other relays: its line is replaced
         assertEquals(listOf("wss://nos.lol"), SignIn.extraRelays(SignIn.withRelays(lines, "11".repeat(32).uppercase(), listOf("wss://nos.lol")), emptyList()))
     }
+
+    // ---- the order of work after a sign-in (the bench of 1 Jan 2027); the same checks as the iPhone app's
+
+    @Test fun aFailedPollDoesNotEndTheRun() = runBlocking {
+        val client = "11".repeat(32); val bunkerKey = "22".repeat(32)
+        fun message(pubkey: String, to: String) = """["EVENT",{"id":"${"ab".repeat(32)}","pubkey":"$pubkey","kind":24133,"tags":[["p","$to"]],"content":"x","created_at":1,"sig":"${"00".repeat(64)}"}]"""
+        val answer = message(bunkerKey, client); val other = message("33".repeat(32), client)
+        // A timeout, the KEY busy, an empty outbox, another app's reply: then the answer.
+        val script: List<(() -> AppChannel.Answer)> = listOf(
+            { throw KeyFailure("no answer") }, { ack(0xBF, byteArrayOf(0x06)) }, { ack(0xB9, replies(false, emptyList())) },
+            { ack(0xB9, replies(false, listOf(other))) }, { ack(0xB9, replies(false, listOf(answer))) })
+        var n = 0; var strays = 0
+        val got = SignIn.collect({ _, _ -> script[minOf(n++, script.size - 1)]() }, bunkerKey, client, ms = 5000, pauseMs = 1) { strays++ }
+        assertEquals(answer, got); assertEquals(1, strays); assertEquals(5, n)
+        var m = 0
+        assertNull(SignIn.collect({ _, _ -> m++; if (m % 2 == 0) ack(0xBF, byteArrayOf(0x06)) else throw KeyFailure("no answer") }, bunkerKey, client, ms = 200, pauseMs = 1))
+        assertTrue(m >= 3)                                                                            // it kept asking until the time was up
+
+        val lines = SignIn.withRelays("", client, listOf("wss://relay.nip46.com"))
+        assertTrue(SignIn.forSignedInApp(answer, lines))
+        assertFalse(SignIn.forSignedInApp(message(bunkerKey, "44".repeat(32)), lines))
+        assertFalse(SignIn.forSignedInApp(answer, ""))
+    }
+
+    @Test fun thePagesWordsAreTheIphoneApps() {
+        assertEquals("Sent. Waiting for Coracle. If it is on this phone, go back to it now.", SignIn.Words.waiting("Coracle"))
+        assertEquals("Waiting for the app", SignIn.Words.waitingTitle(""))
+        assertEquals("Coracle is signed in. It has asked your KEY its first question.", SignIn.Words.signedIn("Coracle"))
+        assertEquals("Coracle has not answered. Reload its page and scan the new code with your KEY.", SignIn.Words.silent("Coracle", byKey = true))
+        assertEquals("The app has not answered. Reload its page and scan the new code.", SignIn.Words.silent("", byKey = false))
+        assertEquals(25_000L, SignIn.Words.PATIENCE_MS)
+    }
 }
