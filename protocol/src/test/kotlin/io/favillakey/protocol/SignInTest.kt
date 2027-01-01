@@ -209,6 +209,7 @@ class SignInTest {
         assertTrue(m >= 3)                                                                            // it kept asking until the time was up
 
         // Another poll takes the answer first (the bench of 1 Jan 2027): it is kept for the run.
+        fun reply(id: String) = """["EVENT",{"id":"${id.repeat(32)}","pubkey":"$bunkerKey","kind":24133,"tags":[["p","$client"]],"content":"y","created_at":2,"sig":"${"00".repeat(64)}"}]"""
         SignIn.Answers.forgetAll()
         assertEquals(listOf(answer, other), SignIn.Answers.sift(listOf(answer, other)))               // nothing expected
         SignIn.Answers.expect(client, bunkerKey)
@@ -217,9 +218,20 @@ class SignInTest {
         assertEquals(answer, SignIn.collect({ _, _ -> asked++; ack(0xB9, replies(false, emptyList())) }, bunkerKey, client, ms = 2000, pauseMs = 1))
         assertEquals(0, asked)                                                                        // without asking the KEY
         assertNull(SignIn.Answers.take(client, bunkerKey))                                            // given once
+        // The bench of 2 Jan 2027: the app's own replies come from the same bunker key to the same client.
+        assertEquals(listOf(reply("cd"), reply("ef")), SignIn.Answers.sift(listOf(reply("cd"), answer, reply("ef"))))
         SignIn.Answers.settle(client, bunkerKey)
-        assertEquals(listOf(other), SignIn.Answers.sift(listOf(answer, other)))                       // a later copy is dropped
-        assertNull(SignIn.Answers.take(client, bunkerKey))
+        assertEquals(listOf(reply("cd"), other), SignIn.Answers.sift(listOf(answer, reply("cd"), other)))
+        // The run's own poll finds the answer: the same rule from then on.
+        SignIn.Answers.forgetAll()
+        SignIn.Answers.expect(client, bunkerKey)
+        assertEquals(answer, SignIn.collect({ _, _ -> ack(0xB9, replies(false, listOf(answer))) }, bunkerKey, client, ms = 2000, pauseMs = 1))
+        assertEquals(listOf(reply("cd")), SignIn.Answers.sift(listOf(answer, reply("cd"))))
+        // A run that never saw an answer holds nothing back afterwards.
+        SignIn.Answers.forgetAll()
+        SignIn.Answers.expect(client, bunkerKey)
+        SignIn.Answers.settle(client, bunkerKey)
+        assertEquals(listOf(reply("cd")), SignIn.Answers.sift(listOf(reply("cd"))))
         SignIn.Answers.forgetAll()
 
         val lines = SignIn.withRelays("", client, listOf("wss://relay.nip46.com"))

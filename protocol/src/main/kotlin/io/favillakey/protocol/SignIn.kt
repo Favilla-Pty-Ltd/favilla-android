@@ -234,27 +234,40 @@ object SignIn {
     }
 
     /** The answers a run is waiting for. Every poll of the KEY's outbox passes what it collected through
-     *  `sift`, whoever polled: an answer a run expects is kept here for that run (which publishes it on
-     *  the app's relays after listening there), and once the run has it, a copy the KEY gives again (it
-     *  puts the answer back each time 0x62 says 0x01, for 5 minutes) is dropped. */
+     *  `sift`, whoever polled. The first event from the app's bunker key to its client is the sign-in's
+     *  answer (the app cannot ask anything before it has it): it is kept here for the run, which
+     *  publishes it on the app's relays after listening there. After that only that same event is held
+     *  back (the KEY puts it in the outbox again each time 0x62 says 0x01, for 5 minutes). Every other
+     *  reply to the app goes on as usual: the iPhone's build 550 held all of them back, so the app's
+     *  first request was never answered (the bench of 2 Jan 2027). */
     object Answers {
-        private class Entry(val client: String, val bunkerKey: String, var settled: Boolean, var early: String?, val at: Long)
+        private class Entry(val client: String, val bunkerKey: String, var answerId: String?, var early: String?, val at: Long)
         private val entries = ArrayList<Entry>()
         private fun prune() { val now = System.currentTimeMillis(); entries.removeAll { now - it.at > 420_000 } }
+        private fun find(client: String, bunkerKey: String) = entries.firstOrNull { it.client == client && it.bunkerKey == bunkerKey }
+        private fun idOf(m: String): String {
+            val a = m.indexOf('{'); val b = m.lastIndexOf('}')
+            return if (a < 0 || b <= a) "" else LinkEvent.fromJson(m.substring(a, b + 1))?.id ?: ""
+        }
 
         @Synchronized fun expect(client: String, bunkerKey: String) {
             prune()
-            entries.removeAll { it.client == client && it.bunkerKey == bunkerKey }
-            entries.add(Entry(client, bunkerKey, false, null, System.currentTimeMillis()))
+            if (find(client, bunkerKey) == null) entries.add(Entry(client, bunkerKey, null, null, System.currentTimeMillis()))
         }
         /** The answer another poll collected for this run, once. */
         @Synchronized fun take(client: String, bunkerKey: String): String? {
-            val e = entries.firstOrNull { it.client == client && it.bunkerKey == bunkerKey } ?: return null
+            val e = find(client, bunkerKey) ?: return null
             return e.early.also { e.early = null }
         }
-        /** The run is over: later copies of its answer are dropped. */
+        /** The run collected the answer with its own poll: later copies of it are held back. */
+        @Synchronized fun got(answer: String, client: String, bunkerKey: String) {
+            find(client, bunkerKey)?.let { if (it.answerId == null) it.answerId = idOf(answer) }
+        }
+        /** The run is over. With no answer seen, nothing is held back for it any more. */
         @Synchronized fun settle(client: String, bunkerKey: String) {
-            entries.firstOrNull { it.client == client && it.bunkerKey == bunkerKey }?.let { it.settled = true; it.early = null }
+            val e = find(client, bunkerKey) ?: return
+            e.early = null
+            if (e.answerId == null) entries.remove(e)
         }
         /** What is left for the poll's own caller to publish. */
         @Synchronized fun sift(messages: List<String>): List<String> {
@@ -262,7 +275,10 @@ object SignIn {
             if (entries.isEmpty()) return messages
             return messages.filter { m ->
                 val e = entries.firstOrNull { isAnswer(m, it.bunkerKey, it.client) } ?: return@filter true
-                if (!e.settled) e.early = m
+                val id = idOf(m)
+                val known = e.answerId
+                if (known != null) return@filter id != known                  // only the answer itself is held back
+                e.answerId = id; e.early = m
                 false
             }
         }
@@ -286,7 +302,7 @@ object SignIn {
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
             var found: String? = null
             for (m in replies?.messages ?: emptyList()) { if (found == null && isAnswer(m, bunkerKey, client)) found = m else stray(m) }
-            if (found != null) return found
+            if (found != null) { Answers.got(found, client, bunkerKey); return found }
             delay(pauseMs)
         } while (System.currentTimeMillis() < end)
         return null
