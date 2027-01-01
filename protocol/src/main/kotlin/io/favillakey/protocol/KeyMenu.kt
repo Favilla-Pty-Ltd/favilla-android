@@ -255,6 +255,34 @@ object KeyMenu {
 
     // ---- a login's page (firmware issue #167). = KeyMenu.Login and KeyMenu.ChangeLink in the iPhone app.
 
+    /** The old password the KEY keeps after a change, until the owner says whether the site took the new one
+     *  (firmware issue #184). The same words in both apps. */
+    object OldCopy {
+        fun cardTitle(count: Int) = if (count == 1) "DID THE NEW PASSWORD WORK?" else "DID THE NEW PASSWORDS WORK?"
+        const val TEST = "Test it"
+        const val NO = "No"
+        const val WORKS = "It works"
+        const val HINT = "Test it first. If the site takes the new password, tap It works. If not, tap No and the old one goes back."
+        const val ASK_BACK = "Go back to the old password?"
+        const val ASK_BACK_MORE = "The new one is removed from the KEY."
+        const val ASK_BACK_YES = "Go back to the old one"
+        fun backOnKey(site: String) = "The KEY shows OLD PASSWORD for $site, \"Use the old password again\". Hold ENTER there."
+        const val BACK_DONE = "The old password is back on your KEY. The new one is gone."
+        fun worksOnKey(site: String) = "The KEY shows DELETE ENTRY for $site. Hold ENTER there to let the old password go."
+        const val WORKS_DONE = "The old password is gone from your KEY."
+        /** A KEY before 11jk has no PW_PUT_BACK. */
+        const val NEEDS_UPDATE = "Update your KEY to do this from the phone. On the KEY: open the old login in PASSWORDS, press DOWN for MORE, then PUT THIS ONE BACK."
+        /** An old copy whose login is gone: it holds the only password. */
+        const val ONLY_ONE = "This is the only password left for this site."
+        const val PUT_IT_BACK = "PUT IT BACK"
+        const val ONLY_ONE_MORE = "The login it was kept for has been deleted. Put it back and it is the login for this site again, without the \"(old)\"."
+        const val PUT_BACK_DONE = "It is the login for this site again."
+        /** Said before a login that still has an old copy is deleted. */
+        const val DELETE_KEEPS_OLD = "The old password stays on the KEY, marked old."
+        /** The site of an old copy, less the tag. */
+        fun siteOf(old: String) = old.removeSuffix(" (old)")
+    }
+
     object Login {
         /** Where the KEY scans a site's two-factor QR. */
         val addCodePath = listOf("Vault", "Codes", "Add a code", "Scan QR")

@@ -8,6 +8,14 @@ object Accounts {
 
     /** An old copy the KEY kept on a change: "<site> (old)". Shown under its login, not as a row. */
     fun isOld(e: AppChannel.ListEntry): Boolean = e.site.endsWith(OLD_SUFFIX)
+    /** An old copy with no login of the same site (less the tag) and username left on the list. */
+    fun isOrphan(e: AppChannel.ListEntry, all: List<AppChannel.ListEntry>): Boolean =
+        !e.passkey && isOld(e) && all.none { !it.passkey && !isOld(it) && it.site == e.site.removeSuffix(OLD_SUFFIX) && it.user == e.user }
+    /** The logins whose new password is waiting to be confirmed, each with the old copy the KEY kept. */
+    fun waiting(all: List<AppChannel.ListEntry>): List<Pair<AppChannel.ListEntry, AppChannel.ListEntry>> =
+        all.filter { !it.passkey && !isOld(it) }.mapNotNull { e ->
+            all.firstOrNull { o -> !o.passkey && isOld(o) && o.id != null && o.site.removeSuffix(OLD_SUFFIX) == e.site && o.user == e.user }?.let { e to it }
+        }
 
     /** Passkeys of one account: the same site and the same user handle. A passkey
      *  with no account name takes the name of another with its handle. */
@@ -44,7 +52,9 @@ object Accounts {
      *  user handle are one account and sit with the password login whose username
      *  is their account name; passkeys with no such login get a row of their own. */
     fun page(all: List<AppChannel.ListEntry>): Page {
-        val logins = all.filter { !it.passkey && !isOld(it) }
+        // An old copy sits under its login, not as a row. One whose login is gone holds the only password
+        // for its site, so it is a row of its own (firmware issue #184: it used to be nowhere on the page).
+        val logins = all.filter { !it.passkey && (!isOld(it) || isOrphan(it, all)) }
         val groups = passkeyGroups(all)
         fun loginOf(g: PasskeyGroup): AppChannel.ListEntry? =
             if (g.name.isEmpty()) null else logins.firstOrNull { it.user.equals(g.name, ignoreCase = true) && covers(it, g.site) }

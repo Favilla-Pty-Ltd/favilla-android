@@ -67,6 +67,7 @@ object AppChannel {
     const val C_DUP_GROUPS = 0x57
     const val C_PW_ALSO = 0x58      // ENCRYPTED [op][id 8][wLen][website]
     const val C_PW_MERGE = 0x59     // [id keep 8][id other 8]
+    const val C_PW_PUT_BACK = 0x60  // [id 8] of the old copy (KEY 11jk, firmware issue #184)
 
     // Answers
     const val R_PAIR_KEY = 0xA0
@@ -303,6 +304,15 @@ object AppChannel {
         val w = website.trim().toByteArray()
         if (id.size != 8 || w.size !in 3..100) return null
         return bytesOf(if (add) 0x01 else 0x02) + id + bytesOf(w.size) + w
+    }
+
+    /** PW_PUT_BACK's body: the old copy's id. Not encrypted. */
+    fun pwPutBackBody(old: ByteArray): ByteArray? = if (old.size == 8) old.copyOf() else null
+    /** PW_PUT_BACK's 0xB1 status when it is not 0x00. 0x07: not an old copy, or a KEY before 11jk. */
+    fun pwPutBackAck(st: Int): String = when (st) {
+        0x03 -> "The KEY no longer has that old password. Read the list again."
+        0x07 -> KeyMenu.OldCopy.NEEDS_UPDATE
+        else -> pwStatusText(st)
     }
 
     fun pwMergeBody(keep: ByteArray, other: ByteArray): ByteArray? =
