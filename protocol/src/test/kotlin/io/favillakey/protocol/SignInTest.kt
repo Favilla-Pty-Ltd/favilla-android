@@ -248,4 +248,25 @@ class SignInTest {
         assertEquals("The app has not answered. Reload its page and scan the new code.", SignIn.Words.silent("", byKey = false))
         assertEquals(25_000L, SignIn.Words.PATIENCE_MS)
     }
+
+    @Test fun aRelayThatDidNotAnswer() {
+        val w = SignIn.Words
+        assertEquals("bucket.coracle.social", w.host("wss://bucket.coracle.social/"))
+        assertEquals("relay.example/path", w.host("wss://relay.example/path"))
+        assertEquals("bucket.coracle.social did not answer. In noStrudel, choose another Connection Relay and scan the new code.",
+            w.relaysFailed("noStrudel", listOf("wss://bucket.coracle.social/")))
+        assertEquals("None of the app's relays answered (a.example, b.example). In the app, choose another Connection Relay and scan the new code.",
+            w.relaysFailed("", listOf("wss://a.example", "wss://b.example")))
+        assertFalse(w.relaysFailed("X", listOf("wss://a.example")).contains("internet"))
+        assertEquals("a.example: no answer in 6 s; b.example: no reason", w.faultLine(listOf("wss://a.example/" to "no answer in 6 s", "wss://b.example" to "")))
+        assertEquals(300_000L, w.HOLDS_MS); assertEquals(20_000L, w.RETRY_MS)
+        assertEquals("It will be able to ask your KEY to sign as you. It cannot read your messages unless you turn that on.", w.WHAT_IT_CAN_DO)
+        assertEquals(w.WHAT_IT_CAN_DO, BunkerLink.Words.WHAT_IT_IS)
+        var t = 1_000_000L
+        val kept = SignIn.Kept(w.HOLDS_MS) { t }
+        val r = SignIn.parse("nostrconnect://" + "ab".repeat(32) + "?relay=wss%3A%2F%2Fa.example&secret=s")!!
+        kept.put(r, "x")
+        t += 299_000; assertEquals("x", kept.get(r))
+        t += 2_000; assertNull(kept.get(r))
+    }
 }

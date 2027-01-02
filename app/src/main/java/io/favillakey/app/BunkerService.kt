@@ -89,6 +89,7 @@ class BunkerService : Service() {
         private val held = java.util.concurrent.CopyOnWriteArrayList<WebSocket>()
         private val heldUp = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         private val heldSeen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        private val heldFaults = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         private val backlog = java.util.concurrent.ConcurrentLinkedQueue<String>()
         private val heldAsks = java.util.concurrent.atomic.AtomicInteger(0)
         @Volatile private var holdGen = 0
@@ -104,7 +105,7 @@ class BunkerService : Service() {
         fun hold(client: String, bunkerKey: String, relays: List<String>) {
             endHold()
             val g = ++holdGen
-            heldClient = client.lowercase(); heldAsks.set(0); heldSeen.clear(); heldUp.clear()
+            heldClient = client.lowercase(); heldAsks.set(0); heldSeen.clear(); heldUp.clear(); heldFaults.clear()
             val now = System.currentTimeMillis()
             holdUntil = now + 60_000; holdCap = now + 180_000
             val req = "[\"REQ\",\"app\",{\"kinds\":[24133],\"#p\":[\"${bunkerKey.lowercase()}\"],\"since\":${now / 1000 - 10}}]"
@@ -164,6 +165,8 @@ class BunkerService : Service() {
                     }
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                         if (!held.remove(webSocket)) return                 // cancelled by us
+                        // Once a relay a hold: which relay would not listen, and the system's own error.
+                        if (url !in heldUp && heldFaults.add(url)) KeyClient.log("sign-in: could not listen on ${io.favillakey.protocol.SignIn.Words.host(url)}: ${reason(t)}")
                         heldUp.remove(url)
                         holdScope.launch { delay(2000); if (holdGen == g && holding) listenHeld(url, req, g) }
                     }
@@ -197,6 +200,48 @@ class BunkerService : Service() {
                 took
             } finally { wss.forEach { it.cancel() } }
         }
+        /** The system's error as one line for the log: what kind, and its own words. Never anything of an event. */
+        fun reason(t: Throwable): String = t.javaClass.simpleName + (t.message?.let { ": " + it.take(80) } ?: "")
+
+        /** The sign-in answer to every relay the app named, each answering for itself (firmware issue #183,
+         *  the iPhone bench of 2 Jan 2027: an app's only relay did not answer and the log could not say
+         *  which or why). 6 s at most; once one has taken it the rest get 2 s more. Empty when a relay took
+         *  it, or the app is already asking; else each relay that failed and why. The hold is ended when
+         *  none took it. */
+        suspend fun deliver(frame: String, relays: List<String>, what: String): List<Pair<String, String>> {
+            val id = try { JSONArray(frame).optJSONObject(1)?.optString("id") } catch (e: Exception) { null } ?: ""
+            val said = Channel<Triple<String, Boolean, String>>(relays.size + 1)
+            val wss = relays.mapNotNull { url ->
+                try {
+                    http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(frame) }
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val a = try { JSONArray(text) } catch (e: Exception) { return }
+                            if (a.optString(0) == "OK" && a.optString(1) == id)
+                                said.trySend(Triple(url, a.optBoolean(2), "the relay refused it: " + a.optString(3).ifEmpty { "no reason given" }.take(80)))
+                        }
+                        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { said.trySend(Triple(url, false, reason(t))) }
+                    })
+                } catch (e: Exception) { said.trySend(Triple(url, false, "not an address")); null }
+            }
+            val failed = LinkedHashMap<String, String>()
+            var taken = false
+            try {
+                var left = relays.size
+                withTimeoutOrNull(6000) {
+                    while (left > 0 && !taken) { val r = said.receive(); left--; if (r.second) taken = true else failed[r.first] = r.third }
+                }
+                if (taken && left > 0) withTimeoutOrNull(2000) { while (left > 0) { val r = said.receive(); left--; if (!r.second) failed[r.first] = r.third } }
+                // Nothing heard from a relay in the 6 s, and no relay took it: that is its fault too.
+                if (!taken) for (u in relays) if (u !in failed) failed[u] = "no answer in 6 s"
+            } finally { wss.forEach { it.cancel() } }
+            if (failed.isNotEmpty()) KeyClient.log("$what: did not take the answer: " + io.favillakey.protocol.SignIn.Words.faultLine(failed.toList()))
+            KeyClient.log("$what: " + if (taken) "the answer is with the app's relays" else "no relay took the answer")
+            if (taken || asks > 0) return emptyList()
+            endHold()
+            return failed.toList()
+        }
+
         @Volatile private var live: BunkerService? = null
         /** A reply the NIP-55 sheet collected from the KEY that was not its own: a relay client's, when this
          *  service is on. It is published as it would have been. */

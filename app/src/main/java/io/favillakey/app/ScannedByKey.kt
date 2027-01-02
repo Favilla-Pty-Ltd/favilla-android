@@ -106,13 +106,18 @@ object ScannedByKey {
         // From now the app's requests come by relay: the relay service (a foreground service, so it
         // carries on behind other apps) takes what the held sockets hear to the KEY.
         if (!Store.bunkerOn) BunkerService.start(ctx)
+        val then: suspend () -> Unit = {
+            show(SignInRun.Stage.Waiting)
+            // "Signed in" only once the app has asked the KEY something.
+            val asked = BunkerService.firstAsk(SignIn.Words.PATIENCE_MS)
+            KeyClient.log("scanned by the KEY: " + if (asked) "the app has asked its first question" else "the app has not asked anything in 25 s")
+            show(if (asked) SignInRun.Stage.SignedIn else SignInRun.Stage.Silent)
+        }
         if (answer != null) {
-            val up = BunkerService.heldReady(got.relays)
-            KeyClient.log("sign-in: listening for the new app on $up of its ${got.relays.size} relay(s) before the answer goes")
-            // To every relay the code named: the first OK must not cancel the others.
-            val taken = BunkerService.publishTo(listOf(answer), got.relays, all = true)
-            KeyClient.log("scanned by the KEY: " + if (taken > 0) "the answer is with the app's relays" else "no relay took the answer")
-            if (taken == 0 && BunkerService.asks == 0) { BunkerService.endHold(); show(SignInRun.Stage.NotTaken); return }
+            // To every relay the code named, with Favilla listening first. A relay that does not answer is
+            // named on the page, and the answer goes again for the 5 minutes the KEY holds it (SignInRun.send).
+            if (!SignInRun.send(ctx, SignInRun.Pending(got.name, got.client, got.bunkerKey, got.relays, answer, "scanned by the KEY",
+                    System.currentTimeMillis() + SignIn.Words.HOLDS_MS, then))) return
         } else if (BunkerService.asks > 0) {
             // The app is asking already, so its answer reached it (an earlier poll carried it).
             KeyClient.log("scanned by the KEY: no answer left to collect, and the app is already asking")
@@ -124,10 +129,6 @@ object ScannedByKey {
             show(SignInRun.Stage.NotCollected)
             return
         }
-        show(SignInRun.Stage.Waiting)
-        // "Signed in" only once the app has asked the KEY something.
-        val asked = BunkerService.firstAsk(SignIn.Words.PATIENCE_MS)
-        KeyClient.log("scanned by the KEY: " + if (asked) "the app has asked its first question" else "the app has not asked anything in 25 s")
-        show(if (asked) SignInRun.Stage.SignedIn else SignInRun.Stage.Silent)
+        then()
     }
 }

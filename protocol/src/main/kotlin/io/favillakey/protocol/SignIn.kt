@@ -154,11 +154,11 @@ object SignIn {
 
     /** The answers of the last minute, by request: the same request opened again (the other app was
      *  asleep) gets the same event again and the KEY is not asked. In memory only. */
-    class Kept(private val now: () -> Long = { System.currentTimeMillis() }) {
+    class Kept(private val lifeMs: Long = 60_000, private val now: () -> Long = { System.currentTimeMillis() }) {
         private val held = HashMap<String, Pair<Long, String>>()
         @Synchronized fun put(r: Request, message: String) { trim(); held[r.same] = now() to message }
         @Synchronized fun get(r: Request): String? { trim(); return held[r.same]?.second }
-        private fun trim() { val t = now(); held.entries.removeAll { t - it.value.first >= 60_000 } }
+        private fun trim() { val t = now(); held.entries.removeAll { t - it.value.first >= lifeMs } }
     }
 
     // MARK: - A code the KEY scanned itself (KEY 11js, 1 Jan 2027)
@@ -322,6 +322,29 @@ object SignIn {
         fun notCollected(name: String) = "Your KEY scanned ${app(name)}'s code, but its answer could not be collected in 20 seconds. On the KEY, scan the code again."
         fun notTaken(name: String, device: String) =
             "Your KEY said yes to ${app(name)}, but none of the app's relays took the answer. Check this $device's internet, reload the app's page and scan the new code."
+        /** A relay as the page and the log name it. */
+        fun host(relay: String): String = relay.removePrefix("wss://").removePrefix("ws://").trimEnd('/')
+        /** How long the KEY holds its answer: the phone sends it again for this long. */
+        const val HOLDS_MS = 300_000L
+        /** Between tries made without a tap. */
+        const val RETRY_MS = 20_000L
+        /** None of the app's relays took the answer (the iPhone bench of 2 Jan 2027: "Check this iPhone's
+         *  internet" sent the owner the wrong way). The relay is named, and what to do in the app. */
+        fun relaysFailed(name: String, relays: List<String>): String {
+            val hosts = relays.map { host(it) }
+            val who = if (hosts.size == 1) "${hosts[0]} did not answer." else if (hosts.isEmpty()) "The app named no relay."
+                else "None of ${app(name)}'s relays answered (${hosts.joinToString(", ")})."
+            return who + " In ${app(name)}, choose another Connection Relay and scan the new code."
+        }
+        const val KEEPS_TRYING = "Favilla keeps trying for 5 minutes, while your KEY holds the answer."
+        const val TRY_AGAIN = "TRY AGAIN"
+        fun stillFailed(name: String) = "Still no answer? A sign-in link does not use ${app(name)}'s relay: Favilla copies it and you paste it into the app's bunker box."
+        const val LINK_INSTEAD = "USE A SIGN-IN LINK INSTEAD"
+        fun linkCopied(name: String) = "Copied for 2 minutes. In ${app(name)}, choose to sign in with a bunker link and paste it."
+        /** One line for the log: each relay by name and why it failed. */
+        fun faultLine(faults: List<Pair<String, String>>) = faults.joinToString("; ") { "${host(it.first)}: ${it.second.ifEmpty { "no reason" }}" }
+        /** KEY 11kk: a new app can sign and cannot read messages until the owner turns that on. */
+        const val WHAT_IT_CAN_DO = "It will be able to ask your KEY to sign as you. It cannot read your messages unless you turn that on."
         fun turnedOn(device: String) = "Sign for other apps was off. Favilla has turned it on, so this $device can carry the app's requests to your KEY."
     }
 
